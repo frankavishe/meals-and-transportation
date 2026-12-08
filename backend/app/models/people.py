@@ -1,0 +1,38 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import Column, ForeignKey, String, Table
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+from app.models.common import created_at, uuid_pk
+from app.models.school import School
+
+student_guardians = Table(
+    "student_guardians",
+    Base.metadata,
+    Column("student_id", ForeignKey("students.id"), primary_key=True),
+    Column("guardian_id", ForeignKey("guardians.id"), primary_key=True),
+)
+
+
+class Guardian(Base):
+    __tablename__ = "guardians"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    phone: Mapped[str] = mapped_column(String(13), unique=True, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
+class Student(Base):
+    __tablename__ = "students"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    class_name: Mapped[str] = mapped_column(String(50), nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+    school: Mapped[School] = relationship()
+    guardians: Mapped[list[Guardian]] = relationship(secondary=student_guardians)
