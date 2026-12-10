@@ -104,6 +104,7 @@ export type Device = {
   id: string;
   kind: string;
   canteen_id: string | null;
+  vehicle_id?: string | null;
   label: string;
   status: "ACTIVE" | "REVOKED";
   created_at: string;
@@ -144,6 +145,93 @@ export type CanteenSettings = {
   effective_daily_meal_limit: number | null;
   allergen_options: Allergen[];
 };
+// ---------------------------------------------------------------- daladala (Phase 4)
+
+export type FareKind = "FLAT" | "STAGE";
+export type Operator = { id: string; name: string; kind: "SACCO" | "OWNER"; created_at: string };
+export type Conductor = { id: string; operator_id: string; name: string; phone: string };
+export type Vehicle = {
+  id: string;
+  operator_id: string;
+  plate: string;
+  route_id: string | null;
+  conductor_id: string | null;
+  active: boolean;
+};
+export type Band = { stages: number; adult_fare: number; student_fare: number };
+export type RouteSummary = {
+  id: string;
+  operator_id: string;
+  latra_code: string;
+  origin: string;
+  destination: string;
+  active: boolean;
+  fare_kind: FareKind | null;
+  pass_price: number | null;
+};
+export type TransitRoute = RouteSummary & { stages: { seq: number; name: string }[]; bands: Band[] };
+export type OperatorDetail = Operator & {
+  vehicles: Vehicle[];
+  conductors: Conductor[];
+  routes: RouteSummary[];
+  devices: Device[];
+};
+export type FareInput = { kind: FareKind; bands: Band[] };
+export type RideStatus = "POSTED" | "VOIDED";
+export type AdminRide = {
+  id: string;
+  client_ride_id: string;
+  status: RideStatus;
+  route_code: string;
+  boarding_stage: string;
+  alighting_stage: string | null;
+  stages: number;
+  fare: number;
+  paid_with: "FARE" | "PASS";
+  student_id: string;
+  student_name: string;
+  vehicle_id: string;
+  vehicle_plate: string;
+  operator_id: string;
+  operator_name: string;
+  device_id: string;
+  journal_entry_id: string | null;
+  void_entry_id: string | null;
+  void_reason: string | null;
+  created_at: string;
+  voided_at: string | null;
+};
+export type RidePage = { items: AdminRide[]; total: number };
+
+export type TransitCaps = { daily_ride_cap: number | null; daily_spend_cap: number | null };
+export type TransitPass = {
+  id: string;
+  route_id: string;
+  route_code: string;
+  operator_name: string;
+  valid_from: string;
+  valid_to: string;
+  price: number;
+  active: boolean;
+  journal_entry_id: string;
+};
+export type TransitOverview = {
+  transit_balance: number;
+  caps: TransitCaps;
+  today: { rides: number; spent: number };
+  passes: TransitPass[];
+  recent_rides: {
+    created_at: string;
+    route_code: string;
+    boarding_stage: string;
+    alighting_stage: string | null;
+    fare: number;
+    paid_with: "FARE" | "PASS";
+    status: RideStatus;
+  }[];
+  pass_routes: { id: string; latra_code: string; origin: string; destination: string; operator_name: string; pass_price: number }[];
+};
+
 export type GuardianSession = { token: string; expires_at: string; guardian: Me };
 
 export class ApiError extends Error {
@@ -271,6 +359,38 @@ export const api = {
     request<SalePage>("/admin/sales", { query }),
   voidSale: (key: string, id: string, reason: string) =>
     request<AdminSale>(`/admin/sales/${id}/void`, { method: "POST", body: { reason }, idempotencyKey: key }),
+
+  operators: () => request<Operator[]>("/admin/operators"),
+  createOperator: (body: { name: string; kind: Operator["kind"] }) =>
+    request<Operator>("/admin/operators", { method: "POST", body }),
+  operator: (id: string) => request<OperatorDetail>(`/admin/operators/${id}`),
+  createConductor: (operatorId: string, body: { name: string; phone: string }) =>
+    request<Conductor>(`/admin/operators/${operatorId}/conductors`, { method: "POST", body }),
+  createVehicle: (operatorId: string, plate: string) =>
+    request<Vehicle>(`/admin/operators/${operatorId}/vehicles`, { method: "POST", body: { plate } }),
+  updateVehicle: (id: string, body: Partial<Pick<Vehicle, "route_id" | "conductor_id" | "active">>) =>
+    request<Vehicle>(`/admin/vehicles/${id}`, { method: "PATCH", body }),
+  registerVehicleDevice: (vehicleId: string, label: string) =>
+    request<{ device: Device; secret: string }>(`/admin/vehicles/${vehicleId}/devices`, {
+      method: "POST",
+      body: { label },
+    }),
+  createRoute: (
+    operatorId: string,
+    body: { latra_code: string; origin: string; destination: string; stages: string[]; fare?: FareInput; pass_price: number | null },
+  ) => request<TransitRoute>(`/admin/operators/${operatorId}/routes`, { method: "POST", body }),
+  route: (id: string) => request<TransitRoute>(`/admin/routes/${id}`),
+  setRouteActive: (id: string, active: boolean) =>
+    request<TransitRoute>(`/admin/routes/${id}`, { method: "PATCH", body: { active } }),
+  setStages: (id: string, stages: string[]) =>
+    request<TransitRoute>(`/admin/routes/${id}/stages`, { method: "PUT", body: { stages } }),
+  setFare: (id: string, fare: FareInput) => request<TransitRoute>(`/admin/routes/${id}/fare`, { method: "PUT", body: fare }),
+  setPassPrice: (id: string, pass_price: number | null) =>
+    request<TransitRoute>(`/admin/routes/${id}/pass-price`, { method: "PUT", body: { pass_price } }),
+  rides: (query: { operator_id?: string; date?: string; status?: RideStatus | ""; limit?: number; offset?: number }) =>
+    request<RidePage>("/admin/rides", { query }),
+  voidRide: (key: string, id: string, reason: string) =>
+    request<AdminRide>(`/admin/rides/${id}/void`, { method: "POST", body: { reason }, idempotencyKey: key }),
 };
 
 /** Guardian portal calls: every request carries the signed-in guardian's token. */
@@ -310,6 +430,17 @@ export const guardianApi = {
       method: "PUT",
       body: { daily_meal_limit },
       token,
+    }),
+
+  transit: (token: string, studentId: string) => request<TransitOverview>(`/me/students/${studentId}/transit`, { token }),
+  setTransitCaps: (token: string, studentId: string, caps: TransitCaps) =>
+    request<TransitCaps>(`/me/students/${studentId}/transit-caps`, { method: "PUT", body: caps, token }),
+  buyPass: (token: string, key: string, studentId: string, routeId: string) =>
+    request<TransitPass & { transit_balance_after: number; replayed: boolean }>(`/me/students/${studentId}/passes`, {
+      method: "POST",
+      body: { route_id: routeId },
+      token,
+      idempotencyKey: key,
     }),
 
   /** Dev only: play the mock payment provider. */

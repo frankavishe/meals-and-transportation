@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, use, useCallback, useEffect, useState } from "react";
 import { ErrorText, Field, Section, buttonClass, inputClass, subtleButtonClass } from "@/app/admin/ui";
+import { DeviceSecretPanel } from "@/components/device-secret";
 import {
   ALLERGENS,
   type Allergen,
@@ -361,22 +362,6 @@ function Items({ items, canteenId, ...props }: Props & { items: MenuItem[] }) {
 
 // ---------------------------------------------------------------- devices
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className={subtleButtonClass}
-      onClick={async () => {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-      }}
-    >
-      {both(copied ? "copied" : "copy")}
-    </button>
-  );
-}
-
 function Devices({ devices, canteenId, ...props }: Props & { devices: Device[] }) {
   const { busy, run } = useAction(props);
   const [label, setLabel] = useState("");
@@ -398,28 +383,7 @@ function Devices({ devices, canteenId, ...props }: Props & { devices: Device[] }
       }
     >
       {registered && (
-        <div role="dialog" aria-modal="false" className="mb-4 rounded-md border-2 border-amber-400 bg-amber-50 p-4">
-          <p className="mb-3 text-sm font-semibold text-amber-900">{both("secretOnce")}</p>
-          <dl className="flex flex-col gap-2 text-sm">
-            <div>
-              <dt className="text-xs text-zinc-600">{both("deviceId")}</dt>
-              <dd className="flex items-center gap-2">
-                <code className="break-all rounded bg-white px-2 py-1">{registered.device.id}</code>
-                <CopyButton text={registered.device.id} />
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-zinc-600">{both("deviceSecret")}</dt>
-              <dd className="flex items-center gap-2">
-                <code className="break-all rounded bg-white px-2 py-1">{registered.secret}</code>
-                <CopyButton text={registered.secret} />
-              </dd>
-            </div>
-          </dl>
-          <button type="button" className={`${buttonClass} mt-3`} onClick={() => setRegistered(null)}>
-            {both("done")}
-          </button>
-        </div>
+        <DeviceSecretPanel id={registered.device.id} secret={registered.secret} onDone={() => setRegistered(null)} />
       )}
 
       {devices.length === 0 ? (

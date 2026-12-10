@@ -212,3 +212,124 @@ def canteen_setup(client, meals: int = 5000) -> dict:
         "session": session,
         "device": device,
     }
+
+
+# ---------------------------------------------------------------- daladala (Phase 4)
+
+STAGES = ("Kimara", "Ubungo", "Magomeni", "Posta")
+BANDS = ((1, 400, 200), (2, 600, 300), (3, 800, 400))
+
+
+def make_operator(client, name: str | None = None, kind: str = "SACCO") -> dict:
+    r = client.post(
+        "/admin/operators", json={"name": name or f"SACCO {next(_counter)}", "kind": kind}
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def make_conductor(client, operator: dict, name: str = "Juma", phone: str | None = None) -> dict:
+    phone = phone or f"0713{next(_counter):06d}"
+    r = client.post(
+        f"/admin/operators/{operator['id']}/conductors", json={"name": name, "phone": phone}
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def fare_body(kind: str = "STAGE", bands=BANDS) -> dict:
+    return {
+        "kind": kind,
+        "bands": [{"stages": s, "adult_fare": a, "student_fare": f} for s, a, f in bands],
+    }
+
+
+def make_route(
+    client,
+    operator: dict,
+    code: str | None = None,
+    stages=STAGES,
+    kind: str | None = "STAGE",
+    bands=BANDS,
+    pass_price: int | None = None,
+) -> dict:
+    body = {
+        "latra_code": code or f"R-{next(_counter)}",
+        "origin": stages[0],
+        "destination": stages[-1],
+        "stages": list(stages),
+        "pass_price": pass_price,
+    }
+    if kind is not None:
+        body["fare"] = fare_body(kind, bands)
+    r = client.post(f"/admin/operators/{operator['id']}/routes", json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def make_vehicle(
+    client, operator: dict, plate: str | None = None, route=None, conductor=None
+) -> dict:
+    r = client.post(
+        f"/admin/operators/{operator['id']}/vehicles",
+        json={"plate": plate or f"T{next(_counter):03d}ABC"},
+    )
+    assert r.status_code == 201, r.text
+    vehicle = r.json()
+    patch = {}
+    if route is not None:
+        patch["route_id"] = route["id"]
+    if conductor is not None:
+        patch["conductor_id"] = conductor["id"]
+    if patch:
+        r = client.patch(f"/admin/vehicles/{vehicle['id']}", json=patch)
+        assert r.status_code == 200, r.text
+        vehicle = r.json()
+    return vehicle
+
+
+def register_vehicle_device(client, vehicle: dict, label: str = "Conductor 1") -> dict:
+    r = client.post(f"/admin/vehicles/{vehicle['id']}/devices", json={"label": label})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    return {"id": body["device"]["id"], "secret": body["secret"], "label": label}
+
+
+def ride(client, device: dict, card_uid: str, boarding=1, alighting=3, k: str | None = None):
+    """POST /terminal/daladala/rides."""
+    return signed(
+        client,
+        device,
+        "POST",
+        "/terminal/daladala/rides",
+        json={"card_uid": card_uid, "boarding_seq": boarding, "alighting_seq": alighting},
+        headers={"Idempotency-Key": k or key()},
+    )
+
+
+def transit_setup(client, transit: int = 10_000, pass_price: int | None = 5000) -> dict:
+    """A student (Transit credited) with a card, and an operator with a conductor, a 4-stage
+    STAGE route (student fares 200/300/400), a vehicle on it and its registered device."""
+    school = make_school(client)
+    guardian = make_guardian(client)
+    student = make_student(client, school=school, guardian=guardian)
+    if transit:
+        r = dev_credit(client, student["id"], transit, pocket="TRANSIT")
+        assert r.status_code == 201, r.text
+    card_uid = issue_card(client, student)
+    operator = make_operator(client)
+    conductor = make_conductor(client, operator)
+    route = make_route(client, operator, pass_price=pass_price)
+    vehicle = make_vehicle(client, operator, route=route, conductor=conductor)
+    device = register_vehicle_device(client, vehicle)
+    return {
+        "school": school,
+        "guardian": guardian,
+        "student": student,
+        "card_uid": card_uid,
+        "operator": operator,
+        "conductor": conductor,
+        "route": route,
+        "vehicle": vehicle,
+        "device": device,
+    }

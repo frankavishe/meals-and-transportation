@@ -37,7 +37,7 @@ Both are set by any linked guardian, and the last write wins.
 | id | uuid PK | |
 | operator_id | FK operators | not null |
 | name | text | 1–200 characters |
-| phone | text | normalised `255XXXXXXXXX`; unique (operator_id, phone) |
+| phone | text | normalised `+255XXXXXXXXX`; unique (operator_id, phone) |
 | created_at | timestamptz | |
 
 ### routes

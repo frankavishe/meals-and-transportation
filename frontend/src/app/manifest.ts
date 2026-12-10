@@ -1,12 +1,13 @@
 import type { MetadataRoute } from "next";
 
-// Installable canteen terminal (research R8). No service worker yet: offline is phase 005.
+// Installable terminal app (003 research R8, 004 FR-024). It opens the launcher, which goes to
+// the canteen or daladala terminal. No service worker yet: offline is phase 005.
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Kadi Moja",
     short_name: "Kadi",
-    description: "Kadi Moja canteen terminal",
-    start_url: "/terminal/canteen",
+    description: "Kadi Moja terminal",
+    start_url: "/terminal",
     display: "standalone",
     orientation: "portrait",
     background_color: "#fafafa",

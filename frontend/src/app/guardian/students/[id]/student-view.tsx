@@ -17,6 +17,7 @@ import { entryLabel, formatDateTime, formatTzs } from "@/lib/format";
 import { both } from "@/lib/i18n";
 import { errorMessage, useIdempotencyKey } from "@/lib/idempotency";
 import { useGuardian } from "../../use-guardian";
+import TransportSection from "./transport";
 
 const POLL_MS = 3000;
 
@@ -87,6 +88,7 @@ export default function GuardianStudentView({ params }: { params: Promise<{ id: 
       <TopUpHistory token={token} topUps={topUps} onChange={refresh} onError={fail} />
       <TransferSection token={token} studentId={student.id} onChange={refresh} onError={fail} />
       <CanteenSettingsSection token={token} studentId={student.id} onChange={refresh} onError={fail} />
+      <TransportSection token={token} studentId={student.id} version={version} onChange={refresh} onError={fail} />
       <StatementSection token={token} studentId={student.id} version={version} onError={fail} />
     </div>
   );

@@ -22,9 +22,11 @@ from app.schemas.common import Pocket
 from app.schemas.ledger import EntryOut, StatementPage
 from app.schemas.people import StudentSummary
 from app.schemas.topups import GuardianTransferIn, TopUpIn, TopUpOut
+from app.schemas.transit import CapsIn, CapsOut, PassBought, PassIn, TransitOverview
 from app.services import canteen as canteen_service
 from app.services import enrolment
 from app.services import topups as topup_service
+from app.services import transit as transit_service
 
 router = APIRouter(prefix="/me", tags=["guardian"])
 
@@ -142,6 +144,42 @@ def set_my_meal_limit(
 ):
     student = linked_student_or_404(session, guardian, student_id)
     return canteen_service.set_guardian_limit(session, student, body.daily_meal_limit)
+
+
+# ---------------------------------------------------------------- transport (Phase 4)
+
+
+@router.get("/students/{student_id}/transit", response_model=TransitOverview)
+def my_transit(student_id: uuid.UUID, guardian: CurrentGuardian, session: DbSession):
+    student = linked_student_or_404(session, guardian, student_id)
+    return transit_service.transit_overview(session, student)
+
+
+@router.put("/students/{student_id}/transit-caps", response_model=CapsOut)
+def set_my_transit_caps(
+    student_id: uuid.UUID, body: CapsIn, guardian: CurrentGuardian, session: DbSession
+):
+    student = linked_student_or_404(session, guardian, student_id)
+    return transit_service.set_caps(session, student, body.daily_ride_cap, body.daily_spend_cap)
+
+
+@router.post("/students/{student_id}/passes", status_code=201, response_model=PassBought)
+def buy_my_pass(
+    student_id: uuid.UUID,
+    body: PassIn,
+    key: IdempotencyKey,
+    guardian: CurrentGuardian,
+    session: DbSession,
+    response: Response,
+):
+    """Buy a 7-day pass for one route from the Transit pocket. Replays answer 200."""
+    student = linked_student_or_404(session, guardian, student_id)
+    pass_, replayed = transit_service.buy_pass(
+        session, student=student, route_id=body.route_id, key=key
+    )
+    if replayed:
+        response.status_code = 200
+    return transit_service.pass_bought_view(session, pass_, replayed)
 
 
 # ---------------------------------------------------------------- top-ups

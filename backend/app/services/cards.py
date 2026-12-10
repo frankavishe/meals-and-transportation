@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.ledger.errors import DomainError, not_found
 from app.models import Card, Student
+from app.schemas.common import normalise_uid
 
 
 def _get(session: Session, card_id: uuid.UUID) -> Card:
@@ -104,3 +105,13 @@ def lookup(session: Session, nfc_uid: str) -> tuple[Card, Student]:
     if row is None:
         raise not_found("Card")
     return row[0], row[1]
+
+
+def resolve_active_card(session: Session, uid: str) -> tuple[Card, Student]:
+    """The tapped card and its student, or the refusal every terminal shows."""
+    card = session.scalar(select(Card).where(Card.nfc_uid == normalise_uid(uid)))
+    if card is None:
+        raise DomainError("CARD_UNKNOWN", "Card not recognised")
+    if card.status != "ACTIVE":
+        raise DomainError("CARD_BLOCKED", "This card is blocked")
+    return card, session.get(Student, card.student_id)

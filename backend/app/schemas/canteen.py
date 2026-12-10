@@ -120,6 +120,7 @@ class DeviceOut(BaseModel):
     id: uuid.UUID
     kind: str
     canteen_id: uuid.UUID | None
+    vehicle_id: uuid.UUID | None = None
     label: str
     status: str
     created_at: DarTime

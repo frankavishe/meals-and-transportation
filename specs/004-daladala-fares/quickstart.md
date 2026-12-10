@@ -46,3 +46,12 @@ Replay check: turn the network off just after confirming, then retry. Only one r
 ## Demo on Android (real card tap)
 
 Follow "Demo on Android" in `specs/003-canteen-pos/quickstart.md`, opening `/terminal/daladala` in place of the canteen page. If no Android device with NFC is available, record that this step was not run.
+
+## Measured (2026-12-10, desktop, local API and web app)
+
+- Steps 1–14 were run against the live API on 8010 with a script (simulated taps, signed like the terminal). All passed. Step 9 used a second vehicle instead of waiting out the 2-minute recent-tap window. The trial balance stayed at 0.
+- Conductor terminal in Chrome at `/terminal/daladala` (port 3010): the header showed `T123ABC · R-101`, `Kimara → Posta · Conductor: Juma`. A ride from Kimara to Magomeni, tapped by UID `04:..` with separators, showed **Paid** TSh 300, and Transit went from 5,000 to 4,700.
+- **SC-001, tap to paid**: 58 ms on screen; 53 ms for `POST /terminal/daladala/rides` in the network timing. API-only sample of 10 rides: median 33 ms, max 36 ms. Target < 3 s.
+- **SC-002, stage pick to paid screen**: 9.6 s, driven by browser automation. Almost all of this is the automation's latency between actions (about 1–2 s per step across six steps), not the app's. A person picking the stages should be well under 10 s, but this was not timed with a person.
+- **Canteen regression**: a canteen device stored under the old `kadi.terminal` key opened through the `/terminal` launcher with its device after migration, and sold a juice (TSh 500, Meals 5,000 → 4,500). "Switch terminal" then opened the daladala terminal.
+- **Android tap**: not run (no NFC Android device available in this session).

@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import APIRouter, Response
 
-from app.api.deps import CurrentDevice, DbSession, IdempotencyKey
+from app.api.deps import CanteenDevice, DbSession, IdempotencyKey
 from app.ledger.errors import DomainError
 from app.schemas.canteen import LookupIn, LookupOut, MenuOut, SaleIn, SaleOut
 from app.services import canteen as service
@@ -13,18 +13,18 @@ router = APIRouter(prefix="/terminal/canteen", tags=["terminal"])
 
 
 @router.get("/menu", response_model=MenuOut)
-def menu(device: CurrentDevice, session: DbSession):
+def menu(device: CanteenDevice, session: DbSession):
     return service.menu(session, device)
 
 
 @router.post("/lookup", response_model=LookupOut)
-def lookup(body: LookupIn, device: CurrentDevice, session: DbSession):
+def lookup(body: LookupIn, device: CanteenDevice, session: DbSession):
     return service.lookup(session, device, body.card_uid)
 
 
 @router.post("/sales", status_code=201, response_model=SaleOut)
 def sell(
-    body: SaleIn, key: IdempotencyKey, device: CurrentDevice, session: DbSession, response: Response
+    body: SaleIn, key: IdempotencyKey, device: CanteenDevice, session: DbSession, response: Response
 ):
     """201 for a new sale; 200 with `replayed: true` when the terminal retries the same sale."""
     try:

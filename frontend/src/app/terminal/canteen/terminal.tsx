@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError } from "@/lib/api";
 import { formatTzs } from "@/lib/format";
@@ -13,6 +14,7 @@ import {
   newSaleId,
   nfcSupported,
   saveDevice,
+  saveTerminalChoice,
   scanCardOnce,
   terminalApi,
   useDevice,
@@ -61,7 +63,7 @@ function RefusalText({ refusal }: { refusal: Refusal }) {
 const noSubscribe = () => () => {};
 
 export default function Terminal() {
-  const device = useDevice();
+  const device = useDevice("canteen");
   if (device === undefined) return <p className="p-6 text-sm text-zinc-500">{both("loading")}</p>;
   if (device === null) return <Setup />;
   return <Till key={device.id} device={device} />;
@@ -76,7 +78,7 @@ function Setup() {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (valid) saveDevice({ id, secret });
+    if (valid) saveDevice("canteen", { id, secret });
   }
 
   return (
@@ -257,7 +259,7 @@ function Till({ device }: { device: TerminalDevice }) {
         <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-4 py-3 text-sm text-red-800">
           <RefusalText refusal={menuError} />
           {menuError.code === "DEVICE_UNAUTHORISED" ? (
-            <button type="button" className="underline" onClick={forgetDevice}>
+            <button type="button" className="underline" onClick={() => forgetDevice("canteen")}>
               {both("forgetDevice")}
             </button>
           ) : (
@@ -432,17 +434,20 @@ function Till({ device }: { device: TerminalDevice }) {
         )}
       </main>
 
-      <footer className="px-4 pb-4 text-center">
+      <footer className="flex justify-center gap-4 px-4 pb-4 text-center">
         <button
           type="button"
           className="text-xs text-zinc-500 underline"
           onClick={() => {
             reset();
-            forgetDevice();
+            forgetDevice("canteen");
           }}
         >
           {both("forgetDevice")}
         </button>
+        <Link href="/terminal" className="text-xs text-zinc-500 underline" onClick={() => saveTerminalChoice(null)}>
+          {both("switchTerminal")}
+        </Link>
       </footer>
     </div>
   );

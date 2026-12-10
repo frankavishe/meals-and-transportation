@@ -35,6 +35,7 @@ VOIDED = "VOIDED"
 DEVICE_ACTIVE = "ACTIVE"
 DEVICE_REVOKED = "REVOKED"
 CANTEEN_DEVICE = "CANTEEN"
+DALADALA_DEVICE = "DALADALA"
 
 
 class Canteen(Base):
@@ -106,13 +107,17 @@ class StudentAllergen(Base):
 
 
 class Device(Base):
-    """A registered terminal. It has no secret column: the secret is derived (research R2)."""
+    """A registered terminal (canteen or daladala). It has no secret column: the secret is
+    derived (003 research R2)."""
 
     __tablename__ = "devices"
     __table_args__ = (
-        CheckConstraint("kind IN ('CANTEEN')", name="ck_devices_kind"),
+        CheckConstraint("kind IN ('CANTEEN','DALADALA')", name="ck_devices_kind"),
         CheckConstraint(
             "kind <> 'CANTEEN' OR canteen_id IS NOT NULL", name="ck_devices_canteen"
+        ),
+        CheckConstraint(
+            "kind <> 'DALADALA' OR vehicle_id IS NOT NULL", name="ck_devices_vehicle"
         ),
         CheckConstraint("char_length(label) BETWEEN 1 AND 100", name="ck_devices_label"),
         CheckConstraint("status IN ('ACTIVE','REVOKED')", name="ck_devices_status"),
@@ -121,6 +126,8 @@ class Device(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default=CANTEEN_DEVICE)
     canteen_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("canteens.id"))
+    # Daladala conductor terminals are bound to a vehicle (Phase 4).
+    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("vehicles.id"))
     label: Mapped[str] = mapped_column(String(100), nullable=False)
     status: Mapped[str] = mapped_column(
         String(10), nullable=False, default=DEVICE_ACTIVE, server_default=DEVICE_ACTIVE

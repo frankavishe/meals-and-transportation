@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Canteen terminal client (spec 003, research R3, R7, R8).
+ * Terminal client for the canteen (spec 003) and daladala (spec 004) terminals.
  *
  * Every request is signed with the device secret:
  *   HMAC-SHA256(secret, METHOD \n PATH \n TIMESTAMP \n NONCE \n sha256hex(body))
@@ -60,44 +60,63 @@ export type Sale = {
   replayed: boolean;
 };
 
-const STORAGE_KEY = "kadi.terminal";
+/** Which terminal a device belongs to. Each kind keeps its own credentials. */
+export type TerminalKind = "canteen" | "daladala";
+
+// Phase 3 stored one canteen device under this key; it moves to `kadi.terminal.canteen`.
+const LEGACY_KEY = "kadi.terminal";
+const storageKey = (kind: TerminalKind) => `kadi.terminal.${kind}`;
 
 // ---------------------------------------------------------------- device storage
 
 const listeners = new Set<() => void>();
-let cachedRaw: string | null = null;
-let cachedDevice: TerminalDevice | null = null;
+const cache = new Map<TerminalKind, { raw: string | null; device: TerminalDevice | null }>();
 
-export function loadDevice(): TerminalDevice | null {
-  const raw = window.localStorage.getItem(STORAGE_KEY);
-  if (raw === cachedRaw) return cachedDevice;
-  cachedRaw = raw;
+function migrateLegacy(): void {
+  const legacy = window.localStorage.getItem(LEGACY_KEY);
+  if (legacy === null) return;
+  if (window.localStorage.getItem(storageKey("canteen")) === null) {
+    window.localStorage.setItem(storageKey("canteen"), legacy);
+  }
+  window.localStorage.removeItem(LEGACY_KEY);
+}
+
+export function loadDevice(kind: TerminalKind): TerminalDevice | null {
+  migrateLegacy();
+  const raw = window.localStorage.getItem(storageKey(kind));
+  const hit = cache.get(kind);
+  if (hit && hit.raw === raw) return hit.device;
+  let device: TerminalDevice | null = null;
   try {
     const value = raw ? JSON.parse(raw) : null;
-    cachedDevice = typeof value?.id === "string" && typeof value?.secret === "string" ? value : null;
+    device = typeof value?.id === "string" && typeof value?.secret === "string" ? value : null;
   } catch {
-    cachedDevice = null;
+    device = null;
   }
-  return cachedDevice;
+  cache.set(kind, { raw, device });
+  return device;
 }
 
 function emit() {
   for (const listener of listeners) listener();
 }
 
-export function saveDevice(device: TerminalDevice): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ id: device.id.trim(), secret: device.secret.trim() }));
+export function saveDevice(kind: TerminalKind, device: TerminalDevice): void {
+  window.localStorage.setItem(
+    storageKey(kind),
+    JSON.stringify({ id: device.id.trim(), secret: device.secret.trim() }),
+  );
   emit();
 }
 
-export function forgetDevice(): void {
-  window.localStorage.removeItem(STORAGE_KEY);
+export function forgetDevice(kind: TerminalKind): void {
+  window.localStorage.removeItem(storageKey(kind));
   emit();
 }
 
 function subscribeDevice(listener: () => void) {
   listeners.add(listener);
-  const onStorage = (e: StorageEvent) => e.key === STORAGE_KEY && listener();
+  const onStorage = (e: StorageEvent) => e.key?.startsWith(LEGACY_KEY) && listener();
   window.addEventListener("storage", onStorage);
   return () => {
     listeners.delete(listener);
@@ -105,9 +124,22 @@ function subscribeDevice(listener: () => void) {
   };
 }
 
-/** The saved terminal device: `undefined` while rendering on the server, `null` when not set up. */
-export function useDevice(): TerminalDevice | null | undefined {
-  return useSyncExternalStore(subscribeDevice, loadDevice, () => undefined);
+/** The saved device of this kind: `undefined` while rendering on the server, `null` when not set up. */
+export function useDevice(kind: TerminalKind): TerminalDevice | null | undefined {
+  return useSyncExternalStore(subscribeDevice, () => loadDevice(kind), () => undefined);
+}
+
+// The launcher at /terminal remembers which terminal this device opens (FR-024).
+const CHOICE_KEY = "kadi.terminal.kind";
+
+export function loadTerminalChoice(): TerminalKind | null {
+  const value = window.localStorage.getItem(CHOICE_KEY);
+  return value === "canteen" || value === "daladala" ? value : null;
+}
+
+export function saveTerminalChoice(kind: TerminalKind | null): void {
+  if (kind) window.localStorage.setItem(CHOICE_KEY, kind);
+  else window.localStorage.removeItem(CHOICE_KEY);
 }
 
 function subscribeOnline(listener: () => void) {
@@ -204,6 +236,67 @@ export const terminalApi = {
     signedFetch<Lookup>(device, "POST", "/terminal/canteen/lookup", { card_uid }),
   sell: (device: TerminalDevice, clientSaleId: string, card_uid: string, items: { menu_item_id: string; qty: number }[]) =>
     signedFetch<Sale>(device, "POST", "/terminal/canteen/sales", { card_uid, items }, { "Idempotency-Key": clientSaleId }),
+};
+
+// ---------------------------------------------------------------- daladala (spec 004)
+
+export type RouteStage = { seq: number; name: string };
+
+export type DaladalaRoute = {
+  device: { id: string; label: string };
+  vehicle: { id: string; plate: string };
+  operator: { id: string; name: string };
+  conductor: { name: string } | null;
+  route: {
+    id: string;
+    latra_code: string;
+    origin: string;
+    destination: string;
+    fare_kind: "FLAT" | "STAGE";
+    stages: RouteStage[];
+    bands: { stages: number; student_fare: number }[];
+  } | null;
+  server_time: string;
+};
+
+export type RideLookup = {
+  first_name: string;
+  transit_balance: number;
+  stages: number;
+  fare: number;
+  pass_valid_to: string | null;
+  rides_today: number;
+  rides_remaining_today: number | null;
+  spend_remaining_today: number | null;
+  recent_tap: boolean;
+};
+
+export type Ride = {
+  id: string;
+  client_ride_id: string;
+  replayed: boolean;
+  status: "POSTED" | "VOIDED";
+  route_code: string;
+  boarding_stage: string;
+  alighting_stage: string | null;
+  stages: number;
+  fare: number;
+  paid_with: "FARE" | "PASS";
+  pass_valid_to: string | null;
+  first_name: string;
+  transit_balance_after: number;
+  journal_entry_id: string | null;
+  created_at: string;
+};
+
+type RideBody = { card_uid: string; boarding_seq: number; alighting_seq: number | null };
+
+export const daladalaApi = {
+  route: (device: TerminalDevice) => signedFetch<DaladalaRoute>(device, "GET", "/terminal/daladala/route"),
+  lookup: (device: TerminalDevice, body: RideBody) =>
+    signedFetch<RideLookup>(device, "POST", "/terminal/daladala/lookup", body),
+  ride: (device: TerminalDevice, clientRideId: string, body: RideBody) =>
+    signedFetch<Ride>(device, "POST", "/terminal/daladala/rides", body, { "Idempotency-Key": clientRideId }),
 };
 
 // ---------------------------------------------------------------- Web NFC

@@ -24,6 +24,8 @@ const ENTRY_LABELS: Record<string, string> = {
   REVERSAL: "Reversal",
   TOPUP: "Mobile money top-up",
   MEAL_PURCHASE: "Canteen purchase",
+  FARE_PAYMENT: "Daladala fare",
+  PASS_PURCHASE: "Weekly daladala pass",
 };
 
 export function entryLabel(type: string): string {

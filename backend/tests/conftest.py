@@ -28,6 +28,7 @@ from app.db import SessionLocal, engine
 from app.main import app
 
 TABLES = (
+    "rides, transit_passes, fare_bands, route_stages, vehicles, routes, conductors, operators, "
     "sale_items, sales, device_nonces, devices, student_allergens, menu_items, meal_sessions, "
     "canteens, guardian_otps, topups, postings, journal_entries, cards, accounts, "
     "student_guardians, students, guardians, schools"

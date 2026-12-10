@@ -15,8 +15,11 @@ from app.payments.mock import MockProvider
 from app.schemas.canteen import CanteenOut, DeviceOut, DevSeedIn, DevSeedOut
 from app.schemas.ledger import DevCreditIn, EntryOut
 from app.schemas.topups import SimulateIn, WebhookAck
+from app.schemas.transit import DevSeedOut as DaladalaSeedOut
+from app.schemas.transit import OperatorOut, RouteOut, VehicleOut
 from app.services import canteen as canteen_service
 from app.services import topups as topup_service
+from app.services import transit as transit_service
 
 router = APIRouter(prefix="/dev", tags=["dev"])
 
@@ -71,6 +74,21 @@ def seed_canteen(body: DevSeedIn, session: DbSession):
     canteen, device, secret = canteen_service.dev_seed(session, body.school_id)
     return DevSeedOut(
         canteen=CanteenOut.model_validate(canteen),
+        device=DeviceOut.model_validate(device),
+        secret=secret,
+    )
+
+
+@router.post("/daladala/seed", status_code=201, response_model=DaladalaSeedOut)
+def seed_daladala(session: DbSession):
+    """A ready-to-use daladala for demos: operator, conductor, vehicle T123ABC on route R-101
+    (four stages, student fares 200/300/400, weekly pass 5,000) and a fresh device."""
+    _require_dev()
+    operator, vehicle, route, device, secret = transit_service.dev_seed(session)
+    return DaladalaSeedOut(
+        operator=OperatorOut.model_validate(operator),
+        vehicle=VehicleOut.model_validate(vehicle),
+        route=RouteOut.model_validate(route),
         device=DeviceOut.model_validate(device),
         secret=secret,
     )

@@ -109,8 +109,13 @@ def register_device(canteen_id: uuid.UUID, body: DeviceIn, session: DbSession):
 
 
 @router.get("/devices", response_model=list[DeviceOut])
-def list_devices(session: DbSession, canteen_id: uuid.UUID | None = None):
-    return service.list_devices(session, canteen_id)
+def list_devices(
+    session: DbSession,
+    canteen_id: uuid.UUID | None = None,
+    kind: Literal["CANTEEN", "DALADALA"] | None = None,
+):
+    """Terminals of both kinds (canteen and daladala); never with a secret."""
+    return service.list_devices(session, canteen_id, kind)
 
 
 @router.post("/devices/{device_id}/revoke", response_model=DeviceOut)

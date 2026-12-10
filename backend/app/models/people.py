@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, String, Table
+from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, Integer, String, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -32,6 +32,14 @@ class Student(Base):
             "guardian_daily_meal_limit IS NULL OR guardian_daily_meal_limit > 0",
             name="ck_students_guardian_daily_meal_limit",
         ),
+        CheckConstraint(
+            "transit_daily_ride_cap IS NULL OR transit_daily_ride_cap > 0",
+            name="ck_students_transit_daily_ride_cap",
+        ),
+        CheckConstraint(
+            "transit_daily_spend_cap IS NULL OR transit_daily_spend_cap > 0",
+            name="ck_students_transit_daily_spend_cap",
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -40,6 +48,9 @@ class Student(Base):
     class_name: Mapped[str] = mapped_column(String(50), nullable=False)
     # Set by any linked guardian; the last write wins (Phase 3).
     guardian_daily_meal_limit: Mapped[int | None] = mapped_column(BigInteger)
+    # Daily daladala caps, set by any linked guardian; the last write wins (Phase 4).
+    transit_daily_ride_cap: Mapped[int | None] = mapped_column(Integer)
+    transit_daily_spend_cap: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = created_at()
 
     school: Mapped[School] = relationship()

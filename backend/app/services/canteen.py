@@ -11,7 +11,7 @@ can monkeypatch.
 import hashlib
 import json
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -43,6 +43,8 @@ from app.models.canteen import (
 )
 from app.models.ledger import MEAL_PURCHASE, MERCHANT_PAYABLE
 from app.schemas.common import DAR, normalise_uid
+from app.services.cards import resolve_active_card
+from app.services.clock import clock, today_bounds
 from app.services.device_auth import derive_secret
 
 # Constraints whose violation means a concurrent twin of this sale already committed.
@@ -51,10 +53,6 @@ _SALE_RACE_CONSTRAINTS = (
     "sales_journal_entry_id_key",
     "journal_entries_idempotency_key_key",
 )
-
-
-def clock() -> datetime:
-    return datetime.now(DAR)
 
 
 def _now(now: datetime | None) -> datetime:
@@ -242,10 +240,14 @@ def register_device(session: Session, *, canteen_id: uuid.UUID, label: str) -> t
     return device, derive_secret(device.id)
 
 
-def list_devices(session: Session, canteen_id: uuid.UUID | None = None) -> list[Device]:
+def list_devices(
+    session: Session, canteen_id: uuid.UUID | None = None, kind: str | None = None
+) -> list[Device]:
     query = select(Device)
     if canteen_id is not None:
         query = query.where(Device.canteen_id == canteen_id)
+    if kind is not None:
+        query = query.where(Device.kind == kind)
     return list(session.scalars(query.order_by(Device.created_at, Device.id)))
 
 
@@ -302,12 +304,6 @@ def dev_seed(session: Session, school_id: uuid.UUID) -> tuple[Canteen, Device, s
 # ---------------------------------------------------------------- time and helpers
 
 
-def today_bounds(now: datetime) -> tuple[datetime, datetime]:
-    """Start and end of `now`'s calendar day in Dar es Salaam."""
-    start = datetime.combine(now.astimezone(DAR).date(), time.min, tzinfo=DAR)
-    return start, start + timedelta(days=1)
-
-
 def current_session(
     session: Session, canteen_id: uuid.UUID, now: datetime | None = None
 ) -> MealSession | None:
@@ -338,12 +334,7 @@ def first_name(full_name: str) -> str:
 
 def resolve_card(session: Session, uid: str, canteen: Canteen) -> tuple[Card, Student]:
     """The card's student, or the refusal the terminal shows (same codes for lookup and sale)."""
-    card = session.scalar(select(Card).where(Card.nfc_uid == normalise_uid(uid)))
-    if card is None:
-        raise DomainError("CARD_UNKNOWN", "Card not recognised")
-    if card.status != "ACTIVE":
-        raise DomainError("CARD_BLOCKED", "This card is blocked")
-    student = session.get(Student, card.student_id)
+    card, student = resolve_active_card(session, uid)
     if student.school_id != canteen.school_id:
         raise DomainError("WRONG_SCHOOL", "This card belongs to another school")
     return card, student

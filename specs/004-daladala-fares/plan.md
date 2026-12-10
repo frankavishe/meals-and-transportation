@@ -97,6 +97,8 @@ backend/
 frontend/src/
 ├── lib/i18n.ts (+labels)
 └── app/
+    ├── manifest.ts                                 # start_url /terminal
+    ├── terminal/page.tsx                           # launcher: canteen or daladala
     ├── terminal/daladala/page.tsx + terminal.tsx   # setup, route, stages, fare, tap, result
     ├── admin/daladala/page.tsx + [id]/page.tsx     # operators, vehicles, conductors, devices
     ├── admin/routes/[id]/page.tsx                  # stages, fare bands, pass price

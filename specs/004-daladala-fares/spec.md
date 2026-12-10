@@ -14,6 +14,7 @@
 
 - Q: What happens when a student reaches a daily transit cap? → A: The ride is refused (a spending limit, as with meals), not ridden free.
 - Q: What does a weekly pass cover? → A: One route. The price is set per route and the pass is paid to that route's operator.
+- Q (from analysis): May the daladala terminal be online-only in this phase, deferring Principle IV (offline-first) to 005? → A: Yes, as in 003; the owner accepted it on 2026-12-10. The terminal must not be used in real service until 005 ships.
 - Q (from planning): Who owns a route, given that a pass is paid to the route's operator? → A: Each route belongs to one operator. Several SACCOs on the same LATRA route each have their own route row with the same code.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -137,7 +138,7 @@ An administrator lists rides (time, student, vehicle, route, stages, fare, statu
 **Fare engine and rides**
 
 - **FR-008**: The fare MUST be computed on the server from the route's current fare rule, the boarding stage and the destination stage. Stages travelled is the distance between the two stages along the route, in either direction. A ride longer than the highest band MUST use the highest band. The student pays the student fare.
-- **FR-009**: Before charging, the terminal MUST show the computed student fare and, after the tap, the student's first name and Transit balance only. It MUST NOT show the student's school, class, guardians or Meals balance.
+- **FR-009**: Before charging, the terminal MUST show the computed student fare and, after the tap, the student's first name, Transit balance, fare, pass status and remaining daily allowance only. It MUST NOT show the student's school, class, guardians or Meals balance.
 - **FR-010**: A ride MUST be refused when the card is unknown, blocked or replaced; when a stage is not on the route or both stages are the same; or when the vehicle has no route.
 - **FR-011**: A ride MUST be refused when the Transit pocket would go below zero. It MUST NOT use the Meals pocket.
 - **FR-012**: The system MUST support optional per-student daily caps on the number of rides and on the total transit spend, set by a linked guardian. Posted (non-voided) rides of the current day count towards them, and a ride that would go over either cap MUST be refused as "daily limit reached". A pass ride costs nothing, so it counts towards the ride cap but not the spend cap.
@@ -203,4 +204,5 @@ An administrator lists rides (time, student, vehicle, route, stages, fare, statu
 - Terminals are online-only in this phase. Offline rides, per-card offline limits and blocklists come in Phase 5. This is a recorded, temporary deviation from the offline-first principle, and the daladala terminal must not be used in real service until Phase 5 ships.
 - Operator payable is one system account. Paying out to each operator comes with settlement in Phase 7; each ride and pass records its operator so the split can be made later.
 - A weekly pass cannot be refunded or cancelled in this phase.
+- A pass always starts on the day it is bought, and an overlapping pass on the same route is refused, so a guardian renews on the day after the old pass ends. Buying a future week in advance is out of scope.
 - Transit remains daladala-only (Principle I).

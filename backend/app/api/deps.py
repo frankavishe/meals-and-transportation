@@ -55,3 +55,19 @@ async def current_device(
 
 
 CurrentDevice = Annotated[Device, Depends(current_device)]
+
+
+def device_of_kind(kind: str):
+    """A signed device of one kind only: a canteen device cannot call daladala routes, and the
+    reverse (004 research R3). A wrong kind is refused like any other unauthorised device."""
+
+    async def dependency(device: CurrentDevice) -> Device:
+        if device.kind != kind:
+            raise DomainError("DEVICE_UNAUTHORISED", "Device not authorised")
+        return device
+
+    return dependency
+
+
+CanteenDevice = Annotated[Device, Depends(device_of_kind("CANTEEN"))]
+DaladalaDevice = Annotated[Device, Depends(device_of_kind("DALADALA"))]

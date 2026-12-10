@@ -70,7 +70,8 @@ database triggers and constraints.
    (demo: `specs/002-topups-clickpesa/quickstart.md`)
 3. `003-canteen-pos` ✅: canteen terminal (PWA, Web NFC), meal rules, guardian allergens and limits, voids
    (demo: `specs/003-canteen-pos/quickstart.md`)
-4. `004-daladala-fares`: routes, stages, student fares, conductor terminal
+4. `004-daladala-fares` ✅: operators, routes, stages, student fares, conductor terminal, daily caps, weekly passes, voids
+   (demo: `specs/004-daladala-fares/quickstart.md`)
 5. `005-offline-sync`: offline queue and idempotent sync
 6. `006-ussd-notifications`: USSD menu and SMS receipts
 7. `007-reporting-settlement`: dashboards, reconciliation, payouts

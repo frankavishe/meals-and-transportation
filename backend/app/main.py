@@ -15,7 +15,9 @@ from app.api import (
     schools,
     students,
     terminal_canteen,
+    terminal_daladala,
     topups_admin,
+    transit_admin,
     webhooks,
 )
 from app.config import settings
@@ -56,6 +58,8 @@ for module in (
     topups_admin,
     canteens_admin,
     terminal_canteen,
+    transit_admin,
+    terminal_daladala,
     webhooks,
     dev,
 ):
