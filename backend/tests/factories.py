@@ -1,6 +1,8 @@
 """Small helpers that build data through the public API."""
 
 import itertools
+import json as jsonlib
+import time
 import uuid
 
 _counter = itertools.count(1)
@@ -79,3 +81,134 @@ def balances(client, student_id: str) -> dict:
     r = client.get(f"/students/{student_id}/balances")
     assert r.status_code == 200, r.text
     return r.json()
+
+
+# ---------------------------------------------------------------- canteen (Phase 3)
+
+
+def make_canteen(client, school: dict, name: str | None = None) -> dict:
+    r = client.post(
+        "/admin/canteens",
+        json={"school_id": school["id"], "name": name or f"Canteen {next(_counter)}"},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def make_session(client, canteen: dict, code: str, start: str, end: str) -> dict:
+    r = client.post(
+        f"/admin/canteens/{canteen['id']}/sessions",
+        json={"code": code, "start_time": start, "end_time": end},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def make_item(
+    client, canteen: dict, name: str, price: int, is_meal: bool = False, allergens=()
+) -> dict:
+    r = client.post(
+        f"/admin/canteens/{canteen['id']}/items",
+        json={"name": name, "price": price, "is_meal": is_meal, "allergens": list(allergens)},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def register_device(client, canteen: dict, label: str = "Counter 1") -> dict:
+    r = client.post(f"/admin/canteens/{canteen['id']}/devices", json={"label": label})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    return {"id": body["device"]["id"], "secret": body["secret"], "label": label}
+
+
+def issue_card(client, student: dict, uid: str | None = None) -> str:
+    uid = uid or f"04A2{next(_counter):08X}"
+    r = client.post(f"/students/{student['id']}/cards", json={"nfc_uid": uid})
+    assert r.status_code == 201, r.text
+    return r.json()["nfc_uid"]
+
+
+def signed(
+    client,
+    device: dict,
+    method: str,
+    path: str,
+    json=None,
+    headers: dict | None = None,
+    ts: int | None = None,
+    nonce: str | None = None,
+    *,
+    secret: str | None = None,
+    sign_path: str | None = None,
+    sign_body: bytes | None = None,
+    drop=(),
+):
+    """Send a request signed like the terminal does. The body is serialised here and the
+    exact bytes are signed. `secret`, `sign_path`, `sign_body` and `drop` exist to forge
+    bad requests in tests."""
+    from app.services.device_auth import sign
+
+    body = b"" if json is None else jsonlib.dumps(json).encode()
+    ts_text = str(int(time.time()) if ts is None else ts)
+    nonce = nonce or str(uuid.uuid4())
+    signature = sign(
+        secret or device["secret"],
+        method,
+        sign_path or path,
+        ts_text,
+        nonce,
+        body if sign_body is None else sign_body,
+    )
+    sent = {
+        "X-Device-Id": device["id"],
+        "X-Timestamp": ts_text,
+        "X-Nonce": nonce,
+        "X-Signature": signature,
+    }
+    if json is not None:
+        sent["Content-Type"] = "application/json"
+    sent.update(headers or {})
+    for name in drop:
+        sent.pop(name, None)
+    return client.request(method, path, content=body or None, headers=sent)
+
+
+def sell(client, device: dict, card_uid: str, items: list, k: str | None = None):
+    """POST /terminal/canteen/sales with [(item, qty), ...]."""
+    body = {
+        "card_uid": card_uid,
+        "items": [{"menu_item_id": item["id"], "qty": qty} for item, qty in items],
+    }
+    return signed(
+        client,
+        device,
+        "POST",
+        "/terminal/canteen/sales",
+        json=body,
+        headers={"Idempotency-Key": k or key()},
+    )
+
+
+def canteen_setup(client, meals: int = 5000) -> dict:
+    """A school with a guardian, a student (Meals credited) holding a card, and a canteen with
+    an all-day session and a registered device, so the time of day never makes tests flaky."""
+    school = make_school(client)
+    guardian = make_guardian(client)
+    student = make_student(client, school=school, guardian=guardian)
+    if meals:
+        r = dev_credit(client, student["id"], meals)
+        assert r.status_code == 201, r.text
+    card_uid = issue_card(client, student)
+    canteen = make_canteen(client, school)
+    session = make_session(client, canteen, "ALLDAY", "00:00", "23:59:59.999999")
+    device = register_device(client, canteen)
+    return {
+        "school": school,
+        "guardian": guardian,
+        "student": student,
+        "card_uid": card_uid,
+        "canteen": canteen,
+        "session": session,
+        "device": device,
+    }

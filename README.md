@@ -31,7 +31,8 @@ npm install
 npm run dev                    # http://localhost:3000
 ```
 
-Pages: school admin `/admin/students`, top-ups `/admin/topups`; guardian portal `/guardian/login`
+Pages: school admin `/admin/students`, top-ups `/admin/topups`, canteens `/admin/canteens`, sales `/admin/sales`;
+canteen terminal `/terminal/canteen`; guardian portal `/guardian/login`
 (in dev the sign-in code is shown on screen).
 
 ### Backend environment (`backend/.env`)
@@ -39,6 +40,7 @@ Pages: school admin `/admin/students`, top-ups `/admin/topups`; guardian portal 
 | Variable | Purpose |
 | --- | --- |
 | `AUTH_SECRET` | Signs guardian session tokens and hashes OTP codes. Required outside dev. |
+| `DEVICE_SECRET_MASTER` | Master key from which every canteen terminal's secret is derived. Required outside dev; changing it invalidates all registered terminals. |
 | `CLICKPESA_CLIENT_ID`, `CLICKPESA_API_KEY` | Leave empty to use the **mock provider** (top-ups settled with "Simulate"). |
 | `CLICKPESA_CHECKSUM_KEY` | Required in ClickPesa mode; webhooks without a valid checksum are rejected. |
 | `CLICKPESA_BASE_URL` | Optional, defaults to `https://api.clickpesa.com`. |
@@ -66,7 +68,8 @@ database triggers and constraints.
    (demo: `specs/001-core-ledger/quickstart.md`)
 2. `002-topups-clickpesa` ✅: mobile money top-ups (ClickPesa + mock), guardian portal
    (demo: `specs/002-topups-clickpesa/quickstart.md`)
-3. `003-canteen-pos`: canteen terminal (PWA, Web NFC)
+3. `003-canteen-pos` ✅: canteen terminal (PWA, Web NFC), meal rules, guardian allergens and limits, voids
+   (demo: `specs/003-canteen-pos/quickstart.md`)
 4. `004-daladala-fares`: routes, stages, student fares, conductor terminal
 5. `005-offline-sync`: offline queue and idempotent sync
 6. `006-ussd-notifications`: USSD menu and SMS receipts

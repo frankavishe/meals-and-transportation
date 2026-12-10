@@ -51,3 +51,22 @@ Web NFC needs Chrome on Android and HTTPS.
 6. Set up the device as in step 5 above, add an item, press **Tap card** and hold the student's card to the back of the phone. The flow continues as in step 6.
 
 If no Android device with NFC is available, record that this step was not run. The desktop simulate-tap flow uses the same API.
+
+## Measured (2026-12-10, desktop simulate tap)
+
+Run against the local API (port 8010) and `next dev` (port 3010, because 3000 was taken by another project), in Chrome on Windows. Data for steps 1–4 was created through the API (same endpoints as the pages), with `POST /dev/canteen/seed`. Because the demo ran at 15:48, outside the seeded sessions, a `DEMO` session from 15:00 to 23:59 was added. The seeded juice costs 500 (not 400), so step 9 ends at 3,000 and step 11 at 4,500.
+
+| Step | Result |
+| --- | --- |
+| 5 | Terminal set up; menu and `DEMO 15:00–23:59` badge shown |
+| 6 | Preview "Asha · Std 5 · Meals 5,000 · Left today 2,000"; **Paid**, balance 3,500 |
+| 7 | Preview warns "meal already taken"; charge refused `MEAL_ALREADY_TAKEN` |
+| 8 | Refused `ITEM_NOT_ALLOWED`; Peanut bar highlighted; the refusal does not name the allergen |
+| 9 | Juice ×2 refused `DAILY_LIMIT_EXCEEDED`, "Left today 500"; ×1 paid, balance 3,000 |
+| 10–11 | Statement: TOPUP +5,000, MEAL_PURCHASE −1,500 and −500, REVERSAL +1,500; voided from `/admin/sales` (row shows Voided + reason); balance 4,500; second void → 409 `ALREADY_VOIDED` |
+| 12 | Device revoked → API 401 `DEVICE_UNAUTHORISED`; terminal shows "Terminal not authorised" |
+| 13 | Trial balance `accounts_total` 0 |
+
+- **SC-001** (tap to paid < 3 s): `POST /terminal/canteen/sales` took 36–112 ms (browser resource timing, 5 sales); lookup 132 ms.
+- **SC-002** (one-meal sale < 15 s): 1.8 s from item pick to the paid screen, scripted in the page (fixed 0.4–0.9 s pauses between steps). This measures the UI and API, not a human cashier's speed.
+- **Android Web NFC tap**: not run (no Android device with NFC available).

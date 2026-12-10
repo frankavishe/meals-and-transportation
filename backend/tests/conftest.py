@@ -28,7 +28,8 @@ from app.db import SessionLocal, engine
 from app.main import app
 
 TABLES = (
-    "guardian_otps, topups, postings, journal_entries, cards, accounts, "
+    "sale_items, sales, device_nonces, devices, student_allergens, menu_items, meal_sessions, "
+    "canteens, guardian_otps, topups, postings, journal_entries, cards, accounts, "
     "student_guardians, students, guardians, schools"
 )
 

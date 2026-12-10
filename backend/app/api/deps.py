@@ -1,12 +1,14 @@
 from typing import Annotated
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.ledger.errors import DomainError
-from app.models import Guardian
+from app.models import Device, Guardian
 from app.services.auth import decode_token
+from app.services.device_auth import verify_request
 
 DbSession = Annotated[Session, Depends(get_session)]
 
@@ -27,3 +29,29 @@ def current_guardian(
 
 
 CurrentGuardian = Annotated[Guardian, Depends(current_guardian)]
+
+
+async def current_device(
+    request: Request,
+    session: DbSession,
+    x_device_id: Annotated[str | None, Header()] = None,
+    x_timestamp: Annotated[str | None, Header()] = None,
+    x_nonce: Annotated[str | None, Header()] = None,
+    x_signature: Annotated[str | None, Header()] = None,
+) -> Device:
+    """A signed terminal request (research R3). The body is verified exactly as received."""
+    body = await request.body()
+    return await run_in_threadpool(
+        verify_request,
+        session,
+        device_id=x_device_id,
+        ts=x_timestamp,
+        nonce=x_nonce,
+        signature=x_signature,
+        method=request.method,
+        path=request.url.path,
+        body=body,
+    )
+
+
+CurrentDevice = Annotated[Device, Depends(current_device)]

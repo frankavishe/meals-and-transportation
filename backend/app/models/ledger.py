@@ -30,7 +30,8 @@ DEV_CREDIT = "DEV_CREDIT"
 POCKET_TRANSFER = "POCKET_TRANSFER"
 REVERSAL = "REVERSAL"
 TOPUP = "TOPUP"
-ENTRY_TYPES = (DEV_CREDIT, POCKET_TRANSFER, REVERSAL, TOPUP)
+MEAL_PURCHASE = "MEAL_PURCHASE"
+ENTRY_TYPES = (DEV_CREDIT, POCKET_TRANSFER, REVERSAL, TOPUP, MEAL_PURCHASE)
 
 
 class Account(Base):
@@ -63,7 +64,7 @@ class JournalEntry(Base):
     __tablename__ = "journal_entries"
     __table_args__ = (
         CheckConstraint(
-            "entry_type IN ('DEV_CREDIT','POCKET_TRANSFER','REVERSAL','TOPUP')",
+            "entry_type IN ('DEV_CREDIT','POCKET_TRANSFER','REVERSAL','TOPUP','MEAL_PURCHASE')",
             name="ck_journal_entries_type",
         ),
         CheckConstraint(

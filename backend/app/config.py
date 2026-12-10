@@ -2,6 +2,7 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_AUTH_SECRET = "dev-only-auth-secret-change-me-0123456789abcdef"
+DEV_DEVICE_SECRET = "dev-only-device-master-change-me-0123456789abcdef"
 
 
 class Settings(BaseSettings):
@@ -33,14 +34,26 @@ class Settings(BaseSettings):
     clickpesa_api_key: str = ""
     clickpesa_checksum_key: str = ""
 
+    # Canteen terminals (Phase 3). Device secrets are derived from this master key.
+    device_secret_master: str = DEV_DEVICE_SECRET
+    device_clock_skew_s: int = 300
+    device_nonce_ttl_min: int = 10
+
     @field_validator("auth_secret")
     @classmethod
     def _default_secret(cls, value: str) -> str:
         # An empty AUTH_SECRET= line in .env means "use the dev placeholder".
         return value or DEV_AUTH_SECRET
 
+    @field_validator("device_secret_master")
+    @classmethod
+    def _default_device_master(cls, value: str) -> str:
+        return value or DEV_DEVICE_SECRET
+
 
 settings = Settings()
 
 if settings.app_env != "dev" and settings.auth_secret == DEV_AUTH_SECRET:
     raise RuntimeError("AUTH_SECRET must be set when APP_ENV is not 'dev'")
+if settings.app_env != "dev" and settings.device_secret_master == DEV_DEVICE_SECRET:
+    raise RuntimeError("DEVICE_SECRET_MASTER must be set when APP_ENV is not 'dev'")

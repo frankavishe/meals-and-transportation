@@ -12,8 +12,10 @@ from app.ledger import service as ledger
 from app.ledger.errors import DomainError, not_found
 from app.payments import get_provider
 from app.payments.mock import MockProvider
+from app.schemas.canteen import CanteenOut, DeviceOut, DevSeedIn, DevSeedOut
 from app.schemas.ledger import DevCreditIn, EntryOut
 from app.schemas.topups import SimulateIn, WebhookAck
+from app.services import canteen as canteen_service
 from app.services import topups as topup_service
 
 router = APIRouter(prefix="/dev", tags=["dev"])
@@ -60,3 +62,15 @@ def simulate_topup(topup_id: uuid.UUID, body: SimulateIn, session: DbSession):
         data.update(status="FAILED", message=body.message or "Insufficient balance")
         event = "PAYMENT FAILED"
     return process_webhook(session, MockProvider.signed_webhook(event, data))
+
+
+@router.post("/canteen/seed", status_code=201, response_model=DevSeedOut)
+def seed_canteen(body: DevSeedIn, session: DbSession):
+    """A ready-to-use canteen for demos: sessions, four items and a fresh device."""
+    _require_dev()
+    canteen, device, secret = canteen_service.dev_seed(session, body.school_id)
+    return DevSeedOut(
+        canteen=CanteenOut.model_validate(canteen),
+        device=DeviceOut.model_validate(device),
+        secret=secret,
+    )

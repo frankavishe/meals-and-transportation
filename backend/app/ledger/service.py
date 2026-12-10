@@ -310,9 +310,12 @@ def transfer_between_pockets(
 
 
 def reverse_entry(
-    session: Session, *, key: str, entry_id: uuid.UUID, reason: str
+    session: Session, *, key: str, entry_id: uuid.UUID, reason: str, commit: bool = True
 ) -> tuple[JournalEntry, bool]:
-    """Correct a mistake with a mirror entry. An entry is reversed at most once."""
+    """Correct a mistake with a mirror entry. An entry is reversed at most once.
+
+    `commit=False` lets a caller (e.g. a canteen void) commit the reversal with its own rows.
+    """
     payload = {"entry_id": entry_id, "reason": reason}
     existing = _existing(session, key, _request_hash(REVERSAL, payload))
     if existing is not None:
@@ -329,6 +332,7 @@ def reverse_entry(
         postings=[(p.account_id, -p.amount) for p in original.postings],
         payload=payload,
         reverses_entry_id=original.id,
+        commit=commit,
     )
 
 

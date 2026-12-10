@@ -26,6 +26,7 @@ class SchoolOut(BaseModel):
     id: uuid.UUID
     name: str
     location: str | None
+    daily_meal_limit: int | None = None
     created_at: DarTime
 
 

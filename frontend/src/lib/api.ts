@@ -1,9 +1,15 @@
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010";
+export const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010";
 
 export type Pocket = "MEALS" | "TRANSIT";
 export type Balances = { meals: number; transit: number };
 
-export type School = { id: string; name: string; location: string | null; created_at: string };
+export type School = {
+  id: string;
+  name: string;
+  location: string | null;
+  daily_meal_limit: number | null;
+  created_at: string;
+};
 export type Guardian = { id: string; name: string; phone: string; created_at: string };
 
 export type Card = {
@@ -75,6 +81,69 @@ export type AdminTopUp = TopUp & { guardian_name: string; school_id: string };
 export type TopUpPage = { items: AdminTopUp[]; page: number; page_size: number; total: number };
 
 export type Me = { id: string; name: string; phone: string };
+
+// ---------------------------------------------------------------- canteen (Phase 3)
+
+export const ALLERGENS = ["PEANUT", "TREE_NUT", "MILK", "EGG", "FISH", "SHELLFISH", "WHEAT", "SOY", "SESAME"] as const;
+export type Allergen = (typeof ALLERGENS)[number];
+
+export type Canteen = { id: string; school_id: string; name: string; created_at: string };
+export type MealSession = { id: string; canteen_id: string; code: string; start_time: string; end_time: string };
+export type MenuItem = {
+  id: string;
+  canteen_id: string;
+  name: string;
+  price: number;
+  is_meal: boolean;
+  allergens: Allergen[];
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+export type Device = {
+  id: string;
+  kind: string;
+  canteen_id: string | null;
+  label: string;
+  status: "ACTIVE" | "REVOKED";
+  created_at: string;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+};
+export type CanteenDetail = Canteen & { sessions: MealSession[]; items: MenuItem[]; devices: Device[] };
+export type ItemInput = { name: string; price: number; is_meal: boolean; allergens: Allergen[] };
+
+export type SaleStatus = "POSTED" | "VOIDED";
+export type AdminSale = {
+  id: string;
+  client_sale_id: string;
+  status: SaleStatus;
+  student_id: string;
+  student_name: string;
+  first_name: string;
+  canteen_id: string;
+  device_id: string;
+  device_label: string;
+  session_code: string | null;
+  items: { menu_item_id: string; name: string; unit_price: number; is_meal: boolean; qty: number }[];
+  total: number;
+  meals_balance_after: number;
+  journal_entry_id: string;
+  void_entry_id: string | null;
+  void_reason: string | null;
+  created_at: string;
+  voided_at: string | null;
+  replayed: boolean;
+};
+export type SalePage = { items: AdminSale[]; page: number; page_size: number; total: number };
+
+export type CanteenSettings = {
+  allergens: Allergen[];
+  guardian_daily_meal_limit: number | null;
+  school_daily_meal_limit: number | null;
+  effective_daily_meal_limit: number | null;
+  allergen_options: Allergen[];
+};
 export type GuardianSession = { token: string; expires_at: string; guardian: Me };
 
 export class ApiError extends Error {
@@ -82,9 +151,23 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    /** The whole error body, for codes that carry extra fields (e.g. `menu_item_id`). */
+    public data: Record<string, unknown> | null = null,
   ) {
     super(message);
   }
+}
+
+/** Turn a failed response body into an ApiError (shared by the signed terminal client). */
+export function apiError(status: number, statusText: string, data: unknown): ApiError {
+  const body = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+  const detail = body?.detail;
+  const message = Array.isArray(detail)
+    ? detail.map((d: { loc?: string[]; msg: string }) => `${d.loc?.slice(-1)[0] ?? ""}: ${d.msg}`).join("; ")
+    : typeof detail === "string"
+      ? detail
+      : statusText;
+  return new ApiError(status, typeof body?.code === "string" ? body.code : "ERROR", message, body);
 }
 
 /** A fresh key per logical money action; reuse it when retrying the same action. */
@@ -122,13 +205,7 @@ async function request<T>(path: string, opts: Options = {}): Promise<T> {
     throw new ApiError(0, "NETWORK", "Cannot reach the API. Is it running on " + BASE + "?");
   }
   const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    const detail = data?.detail;
-    const message = Array.isArray(detail)
-      ? detail.map((d: { loc?: string[]; msg: string }) => `${d.loc?.slice(-1)[0] ?? ""}: ${d.msg}`).join("; ")
-      : (detail ?? res.statusText);
-    throw new ApiError(res.status, data?.code ?? "ERROR", message);
-  }
+  if (!res.ok) throw apiError(res.status, res.statusText, data);
   return data as T;
 }
 
@@ -167,6 +244,33 @@ export const api = {
 
   adminTopUps: (query: { status?: TopUpStatus | ""; page?: number; page_size?: number } = {}) =>
     request<TopUpPage>("/admin/topups", { query }),
+
+  setSchoolMealLimit: (schoolId: string, daily_meal_limit: number | null) =>
+    request<School>(`/schools/${schoolId}/meal-limit`, { method: "PUT", body: { daily_meal_limit } }),
+  canteens: (schoolId?: string) => request<Canteen[]>("/admin/canteens", { query: { school_id: schoolId } }),
+  createCanteen: (body: { school_id: string; name: string }) =>
+    request<Canteen>("/admin/canteens", { method: "POST", body }),
+  canteen: (id: string) => request<CanteenDetail>(`/admin/canteens/${id}`),
+  createSession: (canteenId: string, body: { code: string; start_time: string; end_time: string }) =>
+    request<MealSession>(`/admin/canteens/${canteenId}/sessions`, { method: "POST", body }),
+  updateSession: (id: string, body: { start_time?: string; end_time?: string }) =>
+    request<MealSession>(`/admin/sessions/${id}`, { method: "PATCH", body }),
+  deleteSession: (id: string) => request<null>(`/admin/sessions/${id}`, { method: "DELETE" }),
+  createItem: (canteenId: string, body: ItemInput) =>
+    request<MenuItem>(`/admin/canteens/${canteenId}/items`, { method: "POST", body }),
+  updateItem: (id: string, body: Partial<ItemInput & { active: boolean }>) =>
+    request<MenuItem>(`/admin/items/${id}`, { method: "PATCH", body }),
+  registerDevice: (canteenId: string, label: string) =>
+    request<{ device: Device; secret: string }>(`/admin/canteens/${canteenId}/devices`, {
+      method: "POST",
+      body: { label },
+    }),
+  revokeDevice: (id: string) => request<Device>(`/admin/devices/${id}/revoke`, { method: "POST" }),
+
+  sales: (query: { canteen_id?: string; date?: string; status?: SaleStatus | ""; page?: number; page_size?: number }) =>
+    request<SalePage>("/admin/sales", { query }),
+  voidSale: (key: string, id: string, reason: string) =>
+    request<AdminSale>(`/admin/sales/${id}/void`, { method: "POST", body: { reason }, idempotencyKey: key }),
 };
 
 /** Guardian portal calls: every request carries the signed-in guardian's token. */
@@ -196,6 +300,17 @@ export const guardianApi = {
     request<TopUp[]>("/me/topups", { token, query: { student_id: studentId } }),
   refreshTopUp: (token: string, id: string) =>
     request<TopUp>(`/me/topups/${id}/refresh`, { method: "POST", token }),
+
+  canteenSettings: (token: string, studentId: string) =>
+    request<CanteenSettings>(`/me/students/${studentId}/canteen-settings`, { token }),
+  setAllergens: (token: string, studentId: string, allergens: Allergen[]) =>
+    request<CanteenSettings>(`/me/students/${studentId}/allergens`, { method: "PUT", body: { allergens }, token }),
+  setMealLimit: (token: string, studentId: string, daily_meal_limit: number | null) =>
+    request<CanteenSettings>(`/me/students/${studentId}/meal-limit`, {
+      method: "PUT",
+      body: { daily_meal_limit },
+      token,
+    }),
 
   /** Dev only: play the mock payment provider. */
   simulateTopUp: (id: string, outcome: "SUCCESS" | "FAILED") =>

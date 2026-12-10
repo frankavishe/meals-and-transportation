@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.api import (
     auth,
+    canteens_admin,
     cards,
     dev,
     guardian,
@@ -13,6 +14,7 @@ from app.api import (
     ledger,
     schools,
     students,
+    terminal_canteen,
     topups_admin,
     webhooks,
 )
@@ -31,7 +33,8 @@ app.add_middleware(
 
 @app.exception_handler(DomainError)
 def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "code": exc.code})
+    content = {**jsonable_encoder(exc.extra or {}), "detail": exc.detail, "code": exc.code}
+    return JSONResponse(status_code=exc.status_code, content=content)
 
 
 @app.exception_handler(RequestValidationError)
@@ -51,6 +54,8 @@ for module in (
     auth,
     guardian,
     topups_admin,
+    canteens_admin,
+    terminal_canteen,
     webhooks,
     dev,
 ):

@@ -17,10 +17,12 @@ from app.ledger import service as ledger
 from app.ledger.errors import not_found
 from app.models import Guardian, Student, student_guardians
 from app.schemas.auth import MeOut
+from app.schemas.canteen import AllergensIn, CanteenSettingsOut, MealLimitIn
 from app.schemas.common import Pocket
 from app.schemas.ledger import EntryOut, StatementPage
 from app.schemas.people import StudentSummary
 from app.schemas.topups import GuardianTransferIn, TopUpIn, TopUpOut
+from app.services import canteen as canteen_service
 from app.services import enrolment
 from app.services import topups as topup_service
 
@@ -115,6 +117,31 @@ def my_transfer(
         guardian_authorised=True,
     )
     return respond(response, entry, replayed)
+
+
+# ---------------------------------------------------------------- canteen settings
+
+
+@router.get("/students/{student_id}/canteen-settings", response_model=CanteenSettingsOut)
+def my_canteen_settings(student_id: uuid.UUID, guardian: CurrentGuardian, session: DbSession):
+    student = linked_student_or_404(session, guardian, student_id)
+    return canteen_service.canteen_settings(session, student)
+
+
+@router.put("/students/{student_id}/allergens", response_model=CanteenSettingsOut)
+def set_my_allergens(
+    student_id: uuid.UUID, body: AllergensIn, guardian: CurrentGuardian, session: DbSession
+):
+    student = linked_student_or_404(session, guardian, student_id)
+    return canteen_service.set_allergens(session, student, body.allergens)
+
+
+@router.put("/students/{student_id}/meal-limit", response_model=CanteenSettingsOut)
+def set_my_meal_limit(
+    student_id: uuid.UUID, body: MealLimitIn, guardian: CurrentGuardian, session: DbSession
+):
+    student = linked_student_or_404(session, guardian, student_id)
+    return canteen_service.set_guardian_limit(session, student, body.daily_meal_limit)
 
 
 # ---------------------------------------------------------------- top-ups

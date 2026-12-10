@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, ForeignKey, String, Table
+from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, String, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -27,11 +27,19 @@ class Guardian(Base):
 
 class Student(Base):
     __tablename__ = "students"
+    __table_args__ = (
+        CheckConstraint(
+            "guardian_daily_meal_limit IS NULL OR guardian_daily_meal_limit > 0",
+            name="ck_students_guardian_daily_meal_limit",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"), nullable=False)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     class_name: Mapped[str] = mapped_column(String(50), nullable=False)
+    # Set by any linked guardian; the last write wins (Phase 3).
+    guardian_daily_meal_limit: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = created_at()
 
     school: Mapped[School] = relationship()

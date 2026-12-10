@@ -4,7 +4,15 @@ import Link from "next/link";
 import { type FormEvent, use, useCallback, useEffect, useState } from "react";
 import { ErrorText, Field, L, Section, buttonClass, inputClass, subtleButtonClass } from "@/app/admin/ui";
 import { StatusBadge } from "@/components/status-badge";
-import { type Pocket, type StatementPage, type StudentSummary, type TopUp, guardianApi } from "@/lib/api";
+import {
+  type Allergen,
+  type CanteenSettings,
+  type Pocket,
+  type StatementPage,
+  type StudentSummary,
+  type TopUp,
+  guardianApi,
+} from "@/lib/api";
 import { entryLabel, formatDateTime, formatTzs } from "@/lib/format";
 import { both } from "@/lib/i18n";
 import { errorMessage, useIdempotencyKey } from "@/lib/idempotency";
@@ -78,6 +86,7 @@ export default function GuardianStudentView({ params }: { params: Promise<{ id: 
       />
       <TopUpHistory token={token} topUps={topUps} onChange={refresh} onError={fail} />
       <TransferSection token={token} studentId={student.id} onChange={refresh} onError={fail} />
+      <CanteenSettingsSection token={token} studentId={student.id} onChange={refresh} onError={fail} />
       <StatementSection token={token} studentId={student.id} version={version} onError={fail} />
     </div>
   );
@@ -398,5 +407,148 @@ function StatementSection({
         </div>
       )}
     </Section>
+  );
+}
+
+/** Allergens and the guardian's daily canteen limit (spec 003, US4). */
+function CanteenSettingsSection({ token, studentId, onChange, onError }: ActionProps & { studentId: string }) {
+  const [settings, setSettings] = useState<CanteenSettings | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    guardianApi
+      .canteenSettings(token, studentId)
+      .then((s) => !cancelled && setSettings(s))
+      .catch((e) => !cancelled && onError(e));
+    return () => {
+      cancelled = true;
+    };
+  }, [token, studentId, onError]);
+
+  if (!settings) return null;
+  return (
+    <Section title="canteenSettings">
+      <AllergenForm
+        key={settings.allergens.join(",")}
+        token={token}
+        studentId={studentId}
+        settings={settings}
+        onSaved={setSettings}
+        onChange={onChange}
+        onError={onError}
+      />
+      <LimitForm
+        key={`limit-${settings.guardian_daily_meal_limit}`}
+        token={token}
+        studentId={studentId}
+        settings={settings}
+        onSaved={setSettings}
+        onChange={onChange}
+        onError={onError}
+      />
+    </Section>
+  );
+}
+
+type SettingsFormProps = ActionProps & {
+  studentId: string;
+  settings: CanteenSettings;
+  onSaved: (s: CanteenSettings) => void;
+};
+
+function AllergenForm({ token, studentId, settings, onSaved, onError }: SettingsFormProps) {
+  const [chosen, setChosen] = useState<Allergen[]>(settings.allergens);
+  const [busy, setBusy] = useState(false);
+  const dirty = [...chosen].sort().join() !== [...settings.allergens].sort().join();
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      onSaved(await guardianApi.setAllergens(token, studentId, chosen));
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="flex flex-col gap-3">
+      <div>
+        <p className="text-sm font-medium text-zinc-700">
+          <L k="allergens" />
+        </p>
+        <p className="mt-1 text-xs text-zinc-500">{both("allergensHelp")}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {settings.allergen_options.map((a) => (
+          <label key={a} className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={chosen.includes(a)}
+              onChange={(e) => setChosen(e.target.checked ? [...chosen, a] : chosen.filter((x) => x !== a))}
+            />
+            {both(a)}
+          </label>
+        ))}
+      </div>
+      <div>
+        <button className={buttonClass} disabled={busy || !dirty}>
+          {both("save")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function LimitForm({ token, studentId, settings, onSaved, onError }: SettingsFormProps) {
+  const [value, setValue] = useState(settings.guardian_daily_meal_limit?.toString() ?? "");
+  const [busy, setBusy] = useState(false);
+
+  async function save(limit: number | null) {
+    setBusy(true);
+    try {
+      onSaved(await guardianApi.setMealLimit(token, studentId, limit));
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const limitText = (n: number | null) => (n === null ? both("noLimit") : formatTzs(n));
+
+  return (
+    <div className="mt-6 flex flex-col gap-3 border-t border-zinc-100 pt-5">
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const amount = parseAmount(value);
+          if (amount === null) return onError(new Error(both("dailyLimit")));
+          save(amount);
+        }}
+      >
+        <Field label="dailyLimit">
+          <input className={`${inputClass} w-44`} inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value)} />
+        </Field>
+        <button className={buttonClass} disabled={busy || !value.trim()}>
+          {both("save")}
+        </button>
+        {settings.guardian_daily_meal_limit !== null && (
+          <button type="button" className={subtleButtonClass} disabled={busy} onClick={() => save(null)}>
+            {both("clearLimit")}
+          </button>
+        )}
+      </form>
+      <dl className="grid max-w-sm grid-cols-2 gap-y-1 text-sm">
+        <dt className="text-zinc-500">{both("schoolLimit")}</dt>
+        <dd className="text-right tabular-nums">{limitText(settings.school_daily_meal_limit)}</dd>
+        <dt className="font-medium text-zinc-700">{both("effectiveLimit")}</dt>
+        <dd className="text-right font-medium tabular-nums">{limitText(settings.effective_daily_meal_limit)}</dd>
+      </dl>
+      <p className="text-xs text-zinc-500">{both("lowerApplies")}</p>
+    </div>
   );
 }

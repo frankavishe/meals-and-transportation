@@ -63,3 +63,22 @@ def test_default_commits(client, db):
         payload={"n": 3},
     )
     assert _entries() == 1
+
+
+def test_reverse_entry_commit_false(client, db):
+    student = make_student(client)
+    entry, _ = ledger.post_entry(
+        db,
+        key=key(),
+        entry_type=DEV_CREDIT,
+        description="x",
+        postings=_lines(db, student["id"], 1000),
+        payload={"n": 4},
+    )
+    reversal, replayed = ledger.reverse_entry(
+        db, key=key(), entry_id=entry.id, reason="oops", commit=False
+    )
+    assert not replayed and reversal.reverses_entry_id == entry.id
+    assert _entries() == 1  # the reversal is not visible yet
+    db.commit()
+    assert _entries() == 2
