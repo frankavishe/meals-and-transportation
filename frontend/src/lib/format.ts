@@ -22,6 +22,7 @@ const ENTRY_LABELS: Record<string, string> = {
   DEV_CREDIT: "Dev credit",
   POCKET_TRANSFER: "Pocket transfer",
   REVERSAL: "Reversal",
+  TOPUP: "Mobile money top-up",
 };
 
 export function entryLabel(type: string): string {

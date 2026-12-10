@@ -24,12 +24,20 @@ export default function Home() {
           </li>
         ))}
       </ul>
+      <div className="flex flex-wrap gap-3">
+      <Link
+        href="/guardian/login"
+        className="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+      >
+        Guardians / Wazazi →
+      </Link>
       <Link
         href="/admin/students"
-        className="self-start rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+        className="rounded-md border border-emerald-700 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50"
       >
         School admin / Utawala wa shule →
       </Link>
+      </div>
     </main>
   );
 }

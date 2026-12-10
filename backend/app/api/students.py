@@ -17,7 +17,7 @@ from app.services import enrolment
 router = APIRouter(prefix="/students", tags=["students"])
 
 
-def _summary(student: Student, balances: dict, cards: list[Card]) -> dict:
+def student_summary(student: Student, balances: dict, cards: list[Card]) -> dict:
     active = next((c.nfc_uid for c in cards if c.status == "ACTIVE"), None)
     return {
         "id": student.id,
@@ -35,7 +35,7 @@ def _detail(session, student_id: uuid.UUID) -> StudentDetail:
     student = enrolment.get_student(session, student_id)
     cards = enrolment.cards_for(session, [student.id])[student.id]
     return StudentDetail(
-        **_summary(student, ledger.balances(session, student.id), cards),
+        **student_summary(student, ledger.balances(session, student.id), cards),
         guardians=student.guardians,
         cards=cards,
     )
@@ -61,7 +61,7 @@ def list_students(
     ids = [s.id for s in students]
     balances = ledger.balances_for(session, ids)
     cards = enrolment.cards_for(session, ids)
-    return [_summary(s, balances[s.id], cards[s.id]) for s in students]
+    return [student_summary(s, balances[s.id], cards[s.id]) for s in students]
 
 
 @router.get("/{student_id}", response_model=StudentDetail)

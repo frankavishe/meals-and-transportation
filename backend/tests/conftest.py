@@ -27,7 +27,10 @@ from sqlalchemy import create_engine, text
 from app.db import SessionLocal, engine
 from app.main import app
 
-TABLES = "postings, journal_entries, cards, accounts, student_guardians, students, guardians, schools"
+TABLES = (
+    "guardian_otps, topups, postings, journal_entries, cards, accounts, "
+    "student_guardians, students, guardians, schools"
+)
 
 
 @pytest.fixture(scope="session", autouse=True)

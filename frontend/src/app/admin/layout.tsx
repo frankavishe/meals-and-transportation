@@ -8,9 +8,12 @@ export default function AdminLayout({ children }: LayoutProps<"/admin">) {
           <Link href="/" className="font-semibold tracking-tight">
             Kadi Moja <span className="font-normal text-zinc-500">· Admin</span>
           </Link>
-          <nav className="text-sm">
+          <nav className="flex gap-4 text-sm">
             <Link href="/admin/students" className="text-emerald-700 hover:underline">
               Students / Wanafunzi
+            </Link>
+            <Link href="/admin/topups" className="text-emerald-700 hover:underline">
+              Top-ups / Malipo
             </Link>
           </nav>
         </div>

@@ -4,7 +4,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import cards, dev, guardians, ledger, schools, students
+from app.api import (
+    auth,
+    cards,
+    dev,
+    guardian,
+    guardians,
+    ledger,
+    schools,
+    students,
+    topups_admin,
+    webhooks,
+)
 from app.config import settings
 from app.db import database_ok
 from app.ledger.errors import DomainError
@@ -31,7 +42,18 @@ def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONRes
     )
 
 
-for module in (schools, guardians, students, cards, ledger, dev):
+for module in (
+    schools,
+    guardians,
+    students,
+    cards,
+    ledger,
+    auth,
+    guardian,
+    topups_admin,
+    webhooks,
+    dev,
+):
     app.include_router(module.router)
 
 

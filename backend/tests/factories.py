@@ -60,6 +60,21 @@ def transfer(client, student: dict, amount: int, src="MEALS", dst="TRANSIT", k=N
     return client.post("/ledger/transfers", json=body, headers={"Idempotency-Key": k or key()})
 
 
+def sign_in(client, guardian: dict) -> str:
+    """Phone-OTP sign-in through the API (dev mode returns the code); returns the token."""
+    r = client.post("/auth/otp/request", json={"phone": guardian["phone"]})
+    assert r.status_code == 202, r.text
+    r = client.post(
+        "/auth/otp/verify", json={"phone": guardian["phone"], "code": r.json()["dev_code"]}
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["token"]
+
+
+def auth_headers(client, guardian: dict) -> dict:
+    return {"Authorization": f"Bearer {sign_in(client, guardian)}"}
+
+
 def balances(client, student_id: str) -> dict:
     r = client.get(f"/students/{student_id}/balances")
     assert r.status_code == 200, r.text

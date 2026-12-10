@@ -153,8 +153,14 @@ def post_entry(
     postings: Lines,
     payload: dict,
     reverses_entry_id: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> tuple[JournalEntry, bool]:
-    """Post a balanced entry. Returns (entry, replayed). Commits the session."""
+    """Post a balanced entry. Returns (entry, replayed).
+
+    Commits the session unless `commit=False`, in which case it only flushes so the caller
+    can commit the entry atomically with its own changes (the database re-checks balance at
+    the caller's COMMIT). On error the session is rolled back either way.
+    """
     if not key or len(key) > 100:
         raise DomainError("VALIDATION", "Idempotency key must be 1-100 characters")
     request_hash = _request_hash(entry_type, payload)
@@ -204,7 +210,10 @@ def post_entry(
             Posting(entry_id=entry.id, account_id=account_id, amount=amount)
             for account_id, amount in postings
         )
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            session.flush()
     except IntegrityError as exc:
         session.rollback()
         constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)

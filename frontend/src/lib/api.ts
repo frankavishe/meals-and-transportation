@@ -50,6 +50,33 @@ export type StatementLine = {
 
 export type StatementPage = { items: StatementLine[]; page: number; page_size: number; total: number };
 
+export type TopUpStatus = "PENDING" | "SUCCEEDED" | "FAILED" | "EXPIRED";
+
+export type TopUp = {
+  id: string;
+  student_id: string;
+  student_name: string;
+  guardian_id: string;
+  pocket: Pocket;
+  amount: number;
+  payer_phone: string;
+  provider: string;
+  order_reference: string;
+  status: TopUpStatus;
+  provider_reference: string | null;
+  failure_reason: string | null;
+  journal_entry_id: string | null;
+  created_at: string;
+  updated_at: string;
+  replayed: boolean;
+};
+
+export type AdminTopUp = TopUp & { guardian_name: string; school_id: string };
+export type TopUpPage = { items: AdminTopUp[]; page: number; page_size: number; total: number };
+
+export type Me = { id: string; name: string; phone: string };
+export type GuardianSession = { token: string; expires_at: string; guardian: Me };
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -65,7 +92,13 @@ export function idempotencyKey(): string {
   return crypto.randomUUID();
 }
 
-type Options = { method?: string; body?: unknown; idempotencyKey?: string; query?: Record<string, string | number | undefined> };
+type Options = {
+  method?: string;
+  body?: unknown;
+  idempotencyKey?: string;
+  token?: string | null;
+  query?: Record<string, string | number | undefined>;
+};
 
 async function request<T>(path: string, opts: Options = {}): Promise<T> {
   const url = new URL(path, BASE);
@@ -75,6 +108,7 @@ async function request<T>(path: string, opts: Options = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
+  if (opts.token) headers["Authorization"] = `Bearer ${opts.token}`;
 
   let res: Response;
   try {
@@ -130,4 +164,40 @@ export const api = {
   ) => request<Entry>("/ledger/transfers", { method: "POST", body, idempotencyKey: key }),
   reverse: (key: string, entryId: string, reason: string) =>
     request<Entry>(`/ledger/entries/${entryId}/reverse`, { method: "POST", body: { reason }, idempotencyKey: key }),
+
+  adminTopUps: (query: { status?: TopUpStatus | ""; page?: number; page_size?: number } = {}) =>
+    request<TopUpPage>("/admin/topups", { query }),
+};
+
+/** Guardian portal calls: every request carries the signed-in guardian's token. */
+export const guardianApi = {
+  requestCode: (phone: string) =>
+    request<{ sent: boolean; dev_code: string | null }>("/auth/otp/request", { method: "POST", body: { phone } }),
+  verifyCode: (phone: string, code: string) =>
+    request<GuardianSession>("/auth/otp/verify", { method: "POST", body: { phone, code } }),
+
+  me: (token: string) => request<Me>("/me", { token }),
+  students: (token: string) => request<StudentSummary[]>("/me/students", { token }),
+  student: (token: string, id: string) => request<StudentSummary>(`/me/students/${id}`, { token }),
+  statement: (token: string, id: string, query: { pocket: Pocket; page?: number; page_size?: number }) =>
+    request<StatementPage>(`/me/students/${id}/statement`, { token, query }),
+  transfer: (
+    token: string,
+    key: string,
+    body: { student_id: string; from_pocket: Pocket; to_pocket: Pocket; amount: number },
+  ) => request<Entry>("/me/transfers", { method: "POST", body, token, idempotencyKey: key }),
+
+  startTopUp: (
+    token: string,
+    key: string,
+    body: { student_id: string; pocket: Pocket; amount: number; payer_phone: string },
+  ) => request<TopUp>("/me/topups", { method: "POST", body, token, idempotencyKey: key }),
+  topUps: (token: string, studentId?: string) =>
+    request<TopUp[]>("/me/topups", { token, query: { student_id: studentId } }),
+  refreshTopUp: (token: string, id: string) =>
+    request<TopUp>(`/me/topups/${id}/refresh`, { method: "POST", token }),
+
+  /** Dev only: play the mock payment provider. */
+  simulateTopUp: (id: string, outcome: "SUCCESS" | "FAILED") =>
+    request<{ ok: boolean; status: string }>(`/dev/topups/${id}/simulate`, { method: "POST", body: { outcome } }),
 };

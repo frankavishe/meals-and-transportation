@@ -1,22 +1,33 @@
 """Development-only helpers. Disabled (404) unless APP_ENV=dev."""
 
+import uuid
+
 from fastapi import APIRouter, Response
 
 from app.api.deps import DbSession, IdempotencyKey
 from app.api.ledger import respond
+from app.api.webhooks import process_webhook
 from app.config import settings
 from app.ledger import service as ledger
-from app.ledger.errors import not_found
+from app.ledger.errors import DomainError, not_found
+from app.payments import get_provider
+from app.payments.mock import MockProvider
 from app.schemas.ledger import DevCreditIn, EntryOut
+from app.schemas.topups import SimulateIn, WebhookAck
+from app.services import topups as topup_service
 
 router = APIRouter(prefix="/dev", tags=["dev"])
 
 
-@router.post("/credit", status_code=201, response_model=EntryOut)
-def dev_credit(body: DevCreditIn, key: IdempotencyKey, session: DbSession, response: Response):
-    """Stand-in for a mobile-money top-up until Phase 2 (ClickPesa)."""
+def _require_dev() -> None:
     if settings.app_env != "dev":
         raise not_found("Endpoint")
+
+
+@router.post("/credit", status_code=201, response_model=EntryOut)
+def dev_credit(body: DevCreditIn, key: IdempotencyKey, session: DbSession, response: Response):
+    """Direct pocket credit for demos; real money arrives through top-ups."""
+    _require_dev()
     entry, replayed = ledger.dev_credit(
         session,
         key=key,
@@ -26,3 +37,26 @@ def dev_credit(body: DevCreditIn, key: IdempotencyKey, session: DbSession, respo
         description=body.description,
     )
     return respond(response, entry, replayed)
+
+
+@router.post("/topups/{topup_id}/simulate", response_model=WebhookAck)
+def simulate_topup(topup_id: uuid.UUID, body: SimulateIn, session: DbSession):
+    """Play the mock provider: send a signed webhook through the real webhook path."""
+    _require_dev()
+    topup = topup_service.get(session, topup_id)
+    if get_provider().name != MockProvider.name or topup.provider != MockProvider.name:
+        raise DomainError("PROVIDER_MISMATCH", "Simulation only works with the mock provider")
+    data = {
+        "id": f"MOCK-{topup.order_reference}",
+        "orderReference": topup.order_reference,
+        "updatedAt": topup.updated_at.isoformat(),
+    }
+    if body.outcome == "SUCCESS":
+        amount = topup.amount if body.amount is None else body.amount
+        data.update(status="SUCCESS", collectedAmount=str(amount), collectedCurrency="TZS",
+                    message=body.message or "Payment received")
+        event = "PAYMENT RECEIVED"
+    else:
+        data.update(status="FAILED", message=body.message or "Insufficient balance")
+        event = "PAYMENT FAILED"
+    return process_webhook(session, MockProvider.signed_webhook(event, data))
