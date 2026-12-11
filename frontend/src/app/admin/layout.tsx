@@ -27,6 +27,9 @@ export default function AdminLayout({ children }: LayoutProps<"/admin">) {
             <Link href="/admin/rides" className="text-emerald-700 hover:underline">
               Rides / Safari
             </Link>
+            <Link href="/admin/terminals" className="text-emerald-700 hover:underline">
+              Terminals / Vituo
+            </Link>
           </nav>
         </div>
       </header>

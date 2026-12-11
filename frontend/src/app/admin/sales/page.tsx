@@ -171,6 +171,11 @@ function SaleRow({
       <td className="py-2 pr-3 text-zinc-600">
         {formatDateTime(sale.created_at)}
         {sale.session_code && <span className="block font-mono text-xs">{sale.session_code}</span>}
+        {sale.offline && (
+          <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 text-xs font-medium text-amber-900" title={sale.synced_at ? `synced ${formatDateTime(sale.synced_at)}` : undefined}>
+            {both("offlineTap")} #{sale.device_seq}
+          </span>
+        )}
       </td>
       <td className="py-2 pr-3">{sale.student_name}</td>
       <td className="py-2 pr-3">{sale.device_label}</td>

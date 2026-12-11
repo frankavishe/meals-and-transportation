@@ -6,7 +6,10 @@ from fastapi import APIRouter, Response
 
 from app.api.deps import DaladalaDevice, DbSession, IdempotencyKey
 from app.ledger.errors import DomainError
+from app.schemas.offline import DaladalaOfflineDataOut, SyncIn, SyncOut
 from app.schemas.transit import LookupIn, LookupOut, RideIn, RideOut, TerminalRouteOut
+from app.services import snapshot as snapshot_service
+from app.services import sync as sync_service
 from app.services import transit as service
 
 router = APIRouter(prefix="/terminal/daladala", tags=["terminal"])
@@ -42,3 +45,15 @@ def take_ride(
     )
     response.status_code = 200 if replayed else 201
     return service.ride_view(session, new, replayed)
+
+
+@router.post("/sync", response_model=SyncOut)
+def sync(body: SyncIn, device: DaladalaDevice, session: DbSession):
+    """Post queued offline taps in sequence order; one result per tap (005 research R4)."""
+    return sync_service.sync_daladala(session, device, body)
+
+
+@router.get("/offline-data", response_model=DaladalaOfflineDataOut)
+def offline_data(device: DaladalaDevice, session: DbSession):
+    """What the terminal needs to take taps without the server (005 research R1)."""
+    return snapshot_service.daladala_snapshot(session, device)

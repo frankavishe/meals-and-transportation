@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Terminal client for the canteen (spec 003) and daladala (spec 004) terminals.
+ * Terminal client for the canteen (spec 003) and daladala (spec 004) terminals, with the
+ * offline snapshot and sync calls of spec 005.
  *
  * Every request is signed with the device secret:
  *   HMAC-SHA256(secret, METHOD \n PATH \n TIMESTAMP \n NONCE \n sha256hex(body))
@@ -11,6 +12,7 @@
 
 import { useSyncExternalStore } from "react";
 import { ApiError, BASE, apiError } from "@/lib/api";
+import type { CanteenSnapshot, DaladalaSnapshot, SyncResponse } from "@/lib/offline/types";
 
 export type TerminalDevice = { id: string; secret: string };
 
@@ -236,7 +238,12 @@ export const terminalApi = {
     signedFetch<Lookup>(device, "POST", "/terminal/canteen/lookup", { card_uid }),
   sell: (device: TerminalDevice, clientSaleId: string, card_uid: string, items: { menu_item_id: string; qty: number }[]) =>
     signedFetch<Sale>(device, "POST", "/terminal/canteen/sales", { card_uid, items }, { "Idempotency-Key": clientSaleId }),
+  offlineData: (device: TerminalDevice) => signedFetch<CanteenSnapshot>(device, "GET", "/terminal/canteen/offline-data"),
+  sync: (device: TerminalDevice, body: SyncBody) => signedFetch<SyncResponse>(device, "POST", "/terminal/canteen/sync", body),
 };
+
+/** A batch of queued taps (spec 005 contracts/api.md). */
+export type SyncBody = { queue_length: number; taps: Record<string, unknown>[] };
 
 // ---------------------------------------------------------------- daladala (spec 004)
 
@@ -297,6 +304,8 @@ export const daladalaApi = {
     signedFetch<RideLookup>(device, "POST", "/terminal/daladala/lookup", body),
   ride: (device: TerminalDevice, clientRideId: string, body: RideBody) =>
     signedFetch<Ride>(device, "POST", "/terminal/daladala/rides", body, { "Idempotency-Key": clientRideId }),
+  offlineData: (device: TerminalDevice) => signedFetch<DaladalaSnapshot>(device, "GET", "/terminal/daladala/offline-data"),
+  sync: (device: TerminalDevice, body: SyncBody) => signedFetch<SyncResponse>(device, "POST", "/terminal/daladala/sync", body),
 };
 
 // ---------------------------------------------------------------- Web NFC

@@ -5,6 +5,11 @@ export function formatTzs(amount: number, signed = false): string {
   return `${sign}TSh ${tzs.format(Math.abs(amount))}`;
 }
 
+/** A balance; a negative one is a debt from offline taps and is labelled as owed (spec 005). */
+export function formatBalance(amount: number): string {
+  return amount < 0 ? `${formatTzs(amount)} (owed / deni)` : formatTzs(amount);
+}
+
 const dateTime = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Africa/Dar_es_Salaam",
   day: "2-digit",

@@ -107,6 +107,15 @@ def lookup(session: Session, nfc_uid: str) -> tuple[Card, Student]:
     return row[0], row[1]
 
 
+def find_card(session: Session, uid: str) -> tuple[Card, Student]:
+    """The card with this UID in any status, and its student; CARD_UNKNOWN when there is none.
+    Offline sync uses it: a blocked card's tap is posted and flagged, not refused (005)."""
+    card = session.scalar(select(Card).where(Card.nfc_uid == normalise_uid(uid)))
+    if card is None:
+        raise DomainError("CARD_UNKNOWN", "Card not recognised")
+    return card, session.get(Student, card.student_id)
+
+
 def resolve_active_card(session: Session, uid: str) -> tuple[Card, Student]:
     """The tapped card and its student, or the refusal every terminal shows."""
     card = session.scalar(select(Card).where(Card.nfc_uid == normalise_uid(uid)))

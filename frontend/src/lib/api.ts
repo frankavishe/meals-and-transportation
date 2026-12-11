@@ -20,6 +20,8 @@ export type Card = {
   replaces_card_id: string | null;
   issued_at: string;
   updated_at: string;
+  offline_limit_meals?: number | null;
+  offline_limit_transit?: number | null;
 };
 
 export type StudentSummary = {
@@ -135,6 +137,10 @@ export type AdminSale = {
   created_at: string;
   voided_at: string | null;
   replayed: boolean;
+  offline?: boolean;
+  device_seq?: number | null;
+  synced_at?: string | null;
+  device_tapped_at?: string | null;
 };
 export type SalePage = { items: AdminSale[]; page: number; page_size: number; total: number };
 
@@ -200,6 +206,10 @@ export type AdminRide = {
   void_reason: string | null;
   created_at: string;
   voided_at: string | null;
+  offline?: boolean;
+  device_seq?: number | null;
+  synced_at?: string | null;
+  device_tapped_at?: string | null;
 };
 export type RidePage = { items: AdminRide[]; total: number };
 
@@ -391,6 +401,91 @@ export const api = {
     request<RidePage>("/admin/rides", { query }),
   voidRide: (key: string, id: string, reason: string) =>
     request<AdminRide>(`/admin/rides/${id}/void`, { method: "POST", body: { reason }, idempotencyKey: key }),
+};
+
+// ---------------------------------------------------------------- offline sync (Phase 5)
+
+export type OfflineLimits = { meals: number; transit: number };
+export type CardOfflineLimits = {
+  id: string;
+  nfc_uid: string;
+  status: string;
+  offline_limit_meals: number | null;
+  offline_limit_transit: number | null;
+  effective_offline_limit_meals: number;
+  effective_offline_limit_transit: number;
+};
+export type DeviceSync = {
+  id: string;
+  kind: "CANTEEN" | "DALADALA";
+  label: string;
+  status: string;
+  place: string;
+  last_seen_at: string | null;
+  last_refresh_at: string | null;
+  last_sync_at: string | null;
+  reported_queue_length: number;
+  max_seq: number;
+  gaps: number[];
+  gap_count: number;
+  rejected_count: number;
+  open_exceptions: number;
+  lagging: boolean;
+};
+export type OfflineException = {
+  id: string;
+  device_id: string;
+  device_label: string;
+  kind: "SALE" | "RIDE";
+  sale_id: string | null;
+  ride_id: string | null;
+  student_id: string;
+  student_name: string;
+  amount: number;
+  tapped_at: string;
+  synced_at: string | null;
+  codes: string[];
+  status: "OPEN" | "REVIEWED";
+  note: string | null;
+  reviewed_at: string | null;
+  record_status: string;
+};
+export type ExceptionPage = { items: OfflineException[]; page: number; page_size: number; total: number };
+export type SyncRejection = {
+  id: string;
+  device_id: string;
+  device_label: string;
+  client_id: string;
+  seq: number;
+  tapped_at: string;
+  code: string;
+  detail: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+export type RejectionPage = { items: SyncRejection[]; page: number; page_size: number; total: number };
+export type NegativeBalance = {
+  student_id: string;
+  full_name: string;
+  school_id: string;
+  class_name: string;
+  meals: number;
+  transit: number;
+};
+
+export const offlineApi = {
+  limits: () => request<OfflineLimits>("/admin/offline-limits"),
+  setLimits: (body: OfflineLimits) => request<OfflineLimits>("/admin/offline-limits", { method: "PUT", body }),
+  setCardLimits: (cardId: string, body: { meals: number | null; transit: number | null }) =>
+    request<CardOfflineLimits>(`/admin/cards/${cardId}/offline-limits`, { method: "PUT", body }),
+  devices: (kind?: "CANTEEN" | "DALADALA") => request<DeviceSync[]>("/admin/devices/sync", { query: { kind } }),
+  exceptions: (query: { device_id?: string; day?: string; status?: "OPEN" | "REVIEWED" | ""; page?: number; page_size?: number }) =>
+    request<ExceptionPage>("/admin/offline/exceptions", { query }),
+  review: (id: string, note: string) =>
+    request<OfflineException>(`/admin/offline/exceptions/${id}/review`, { method: "POST", body: { note } }),
+  rejections: (query: { device_id?: string; day?: string; page?: number; page_size?: number }) =>
+    request<RejectionPage>("/admin/offline/rejections", { query }),
+  negativeBalances: () => request<NegativeBalance[]>("/admin/students/negative-balances"),
 };
 
 /** Guardian portal calls: every request carries the signed-in guardian's token. */

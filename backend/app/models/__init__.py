@@ -10,6 +10,7 @@ from app.models.canteen import (
 )
 from app.models.card import Card
 from app.models.ledger import Account, JournalEntry, Posting
+from app.models.offline import OfflineException, OfflineLimitDefault, SyncRejection
 from app.models.people import Guardian, Student, student_guardians
 from app.models.school import School
 from app.models.topup import GuardianOtp, TopUp
@@ -37,6 +38,8 @@ __all__ = [
     "JournalEntry",
     "MealSession",
     "MenuItem",
+    "OfflineException",
+    "OfflineLimitDefault",
     "Operator",
     "Posting",
     "Ride",
@@ -47,6 +50,7 @@ __all__ = [
     "School",
     "Student",
     "StudentAllergen",
+    "SyncRejection",
     "TopUp",
     "TransitPass",
     "Vehicle",

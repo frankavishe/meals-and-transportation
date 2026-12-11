@@ -307,6 +307,10 @@ class RideAdminOut(BaseModel):
     void_reason: str | None
     created_at: DarTime
     voided_at: DarTime | None
+    offline: bool = False
+    device_seq: int | None = None
+    synced_at: DarTime | None = None
+    device_tapped_at: DarTime | None = None
 
 
 class RidePage(BaseModel):

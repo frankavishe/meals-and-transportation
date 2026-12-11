@@ -196,6 +196,17 @@ class Ride(Base):
         Index("ix_rides_student_created", "student_id", "created_at"),
         Index("ix_rides_card_vehicle_created", "card_id", "vehicle_id", "created_at"),
         Index("ix_rides_operator_created", "operator_id", "created_at"),
+        CheckConstraint(
+            "offline = (device_seq IS NOT NULL) AND offline = (synced_at IS NOT NULL)",
+            name="ck_rides_offline",
+        ),
+        CheckConstraint("device_seq IS NULL OR device_seq >= 1", name="ck_rides_device_seq"),
+        Index(
+            "ix_rides_device_seq",
+            "device_id",
+            "device_seq",
+            postgresql_where=text("device_seq IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -227,3 +238,11 @@ class Ride(Base):
     void_reason: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = created_at()
     voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Offline taps (Phase 5): created_at is the tap time; device_tapped_at keeps the device's
+    # own time when it was replaced because the clock looked wrong.
+    offline: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    device_seq: Mapped[int | None] = mapped_column(Integer)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    device_tapped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

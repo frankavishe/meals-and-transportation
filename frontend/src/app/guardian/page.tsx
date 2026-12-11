@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ErrorText, L } from "@/app/admin/ui";
 import { type StudentSummary, guardianApi } from "@/lib/api";
-import { formatTzs } from "@/lib/format";
+import { formatBalance } from "@/lib/format";
 import { both } from "@/lib/i18n";
 import { errorMessage } from "@/lib/idempotency";
 import { useGuardian } from "./use-guardian";
@@ -53,11 +53,11 @@ export default function GuardianHome() {
                 <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
                   <div>
                     <dt className="text-zinc-500">{both("meals")}</dt>
-                    <dd className="text-lg font-semibold tabular-nums">{formatTzs(s.balances.meals)}</dd>
+                    <dd className="text-lg font-semibold tabular-nums">{formatBalance(s.balances.meals)}</dd>
                   </div>
                   <div>
                     <dt className="text-zinc-500">{both("transit")}</dt>
-                    <dd className="text-lg font-semibold tabular-nums">{formatTzs(s.balances.transit)}</dd>
+                    <dd className="text-lg font-semibold tabular-nums">{formatBalance(s.balances.transit)}</dd>
                   </div>
                 </dl>
               </Link>

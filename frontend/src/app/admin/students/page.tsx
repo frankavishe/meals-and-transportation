@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, type Guardian, type School, type StudentSummary, api } from "@/lib/api";
-import { formatTzs } from "@/lib/format";
+import { formatBalance } from "@/lib/format";
 import { both } from "@/lib/i18n";
 import { ErrorText, Field, L, Section, buttonClass, inputClass } from "../ui";
 
@@ -109,8 +109,8 @@ export default function StudentsPage() {
                     <td className="py-2 pr-4 font-mono text-xs">
                       {s.active_card_uid ?? <span className="font-sans text-zinc-400">{both("noCard")}</span>}
                     </td>
-                    <td className="py-2 pr-4 text-right tabular-nums">{formatTzs(s.balances.meals)}</td>
-                    <td className="py-2 text-right tabular-nums">{formatTzs(s.balances.transit)}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{formatBalance(s.balances.meals)}</td>
+                    <td className="py-2 text-right tabular-nums">{formatBalance(s.balances.transit)}</td>
                   </tr>
                 ))}
               </tbody>

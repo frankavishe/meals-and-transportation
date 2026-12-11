@@ -170,7 +170,14 @@ function RideRow({
 
   return (
     <tr className="align-top">
-      <td className="py-2 pr-3 text-zinc-600">{formatDateTime(ride.created_at)}</td>
+      <td className="py-2 pr-3 text-zinc-600">
+        {formatDateTime(ride.created_at)}
+        {ride.offline && (
+          <span className="mt-1 block w-fit rounded bg-amber-100 px-1.5 text-xs font-medium text-amber-900" title={ride.synced_at ? `synced ${formatDateTime(ride.synced_at)}` : undefined}>
+            {both("offlineTap")} #{ride.device_seq}
+          </span>
+        )}
+      </td>
       <td className="py-2 pr-3">{ride.student_name}</td>
       <td className="py-2 pr-3 font-mono">
         {ride.vehicle_plate}

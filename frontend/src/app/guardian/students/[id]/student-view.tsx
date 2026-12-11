@@ -13,7 +13,7 @@ import {
   type TopUp,
   guardianApi,
 } from "@/lib/api";
-import { entryLabel, formatDateTime, formatTzs } from "@/lib/format";
+import { entryLabel, formatBalance, formatDateTime, formatTzs } from "@/lib/format";
 import { both } from "@/lib/i18n";
 import { errorMessage, useIdempotencyKey } from "@/lib/idempotency";
 import { useGuardian } from "../../use-guardian";
@@ -387,7 +387,7 @@ function StatementSection({
                 <td className={`py-2 text-right tabular-nums ${line.amount < 0 ? "text-red-700" : "text-emerald-700"}`}>
                   {formatTzs(line.amount, true)}
                 </td>
-                <td className="py-2 text-right tabular-nums">{formatTzs(line.balance_after)}</td>
+                <td className="py-2 text-right tabular-nums">{formatBalance(line.balance_after)}</td>
               </tr>
             ))}
           </tbody>

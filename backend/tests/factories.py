@@ -333,3 +333,84 @@ def transit_setup(client, transit: int = 10_000, pass_price: int | None = 5000) 
         "vehicle": vehicle,
         "device": device,
     }
+
+
+# ---------------------------------------------------------------- offline sync (Phase 5)
+
+
+def _iso(moment) -> str:
+    from datetime import datetime
+
+    from app.schemas.common import DAR
+
+    return (moment or datetime.now(DAR)).isoformat()
+
+
+def sale_tap(
+    card_uid: str,
+    items: list,
+    seq: int,
+    *,
+    tapped_at=None,
+    snapshot_at=None,
+    client_id: str | None = None,
+) -> dict:
+    """A queued canteen tap. `items` is [(item, qty)] or [(item, qty, unit_price)]."""
+    from datetime import datetime, timedelta
+
+    from app.schemas.common import DAR
+
+    tapped = tapped_at or datetime.now(DAR) - timedelta(minutes=1)
+    return {
+        "client_id": client_id or key(),
+        "seq": seq,
+        "tapped_at": _iso(tapped),
+        "snapshot_issued_at": _iso(snapshot_at or tapped - timedelta(minutes=10)),
+        "card_uid": card_uid,
+        "items": [
+            {
+                "menu_item_id": line[0]["id"],
+                "qty": line[1],
+                "unit_price": line[2] if len(line) > 2 else line[0]["price"],
+            }
+            for line in items
+        ],
+    }
+
+
+def ride_tap(
+    card_uid: str,
+    route: dict,
+    seq: int,
+    *,
+    boarding: int = 1,
+    alighting: int | None = 3,
+    fare: int = 300,
+    pass_id: str | None = None,
+    tapped_at=None,
+    snapshot_at=None,
+    client_id: str | None = None,
+) -> dict:
+    from datetime import datetime, timedelta
+
+    from app.schemas.common import DAR
+
+    tapped = tapped_at or datetime.now(DAR) - timedelta(minutes=1)
+    return {
+        "client_id": client_id or key(),
+        "seq": seq,
+        "tapped_at": _iso(tapped),
+        "snapshot_issued_at": _iso(snapshot_at or tapped - timedelta(minutes=10)),
+        "card_uid": card_uid,
+        "route_id": route["id"],
+        "boarding_seq": boarding,
+        "alighting_seq": alighting,
+        "fare": fare,
+        "pass_id": pass_id,
+    }
+
+
+def sync(client, device: dict, kind: str, taps: list, queue_length: int | None = None):
+    """POST /terminal/{kind}/sync."""
+    body = {"queue_length": len(taps) if queue_length is None else queue_length, "taps": taps}
+    return signed(client, device, "POST", f"/terminal/{kind}/sync", json=body)

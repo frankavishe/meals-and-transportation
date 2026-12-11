@@ -4,7 +4,7 @@ Every money movement goes through `post_entry`, which:
 1. validates lines (whole TZS, non-zero, within limit, >= 2 lines, sum zero);
 2. honours the idempotency key (same key + same payload -> stored entry; else conflict);
 3. locks the touched accounts in id order (deadlock-safe) and refuses any line that
-   would take a student pocket below zero;
+   would take a student pocket below zero (unless `allow_negative`, offline sync only);
 4. inserts the entry and postings and commits. The database re-checks balance at commit.
 """
 
@@ -75,6 +75,11 @@ def _balance(session: Session, account_id: uuid.UUID) -> int:
             )
         )
     )
+
+
+def account_balance(session: Session, account_id: uuid.UUID) -> int:
+    """The account's balance as this session sees it (including unflushed-then-flushed lines)."""
+    return _balance(session, account_id)
 
 
 def balances(session: Session, student_id: uuid.UUID) -> dict[str, int]:
@@ -154,8 +159,13 @@ def post_entry(
     payload: dict,
     reverses_entry_id: uuid.UUID | None = None,
     commit: bool = True,
+    allow_negative: bool = False,
 ) -> tuple[JournalEntry, bool]:
     """Post a balanced entry. Returns (entry, replayed).
+
+    `allow_negative=True` skips the student-pocket floor. It is for offline sync only
+    (005 research R3): a synced offline tap records food eaten or a ride taken, so it posts
+    even past zero. Every online path keeps the default.
 
     Commits the session unless `commit=False`, in which case it only flushes so the caller
     can commit the entry atomically with its own changes (the database re-checks balance at
@@ -191,7 +201,8 @@ def post_entry(
             # Only student pockets must stay >= 0; system accounts may go negative.
             delta = deltas[account.id]
             if (
-                account.kind in STUDENT_KINDS
+                not allow_negative
+                and account.kind in STUDENT_KINDS
                 and delta < 0
                 and _balance(session, account.id) + delta < 0
             ):

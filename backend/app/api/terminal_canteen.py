@@ -7,7 +7,10 @@ from fastapi import APIRouter, Response
 from app.api.deps import CanteenDevice, DbSession, IdempotencyKey
 from app.ledger.errors import DomainError
 from app.schemas.canteen import LookupIn, LookupOut, MenuOut, SaleIn, SaleOut
+from app.schemas.offline import CanteenOfflineDataOut, SyncIn, SyncOut
 from app.services import canteen as service
+from app.services import snapshot as snapshot_service
+from app.services import sync as sync_service
 
 router = APIRouter(prefix="/terminal/canteen", tags=["terminal"])
 
@@ -40,3 +43,15 @@ def sell(
     )
     response.status_code = 200 if replayed else 201
     return service.sale_view(session, sale, replayed)
+
+
+@router.post("/sync", response_model=SyncOut)
+def sync(body: SyncIn, device: CanteenDevice, session: DbSession):
+    """Post queued offline taps in sequence order; one result per tap (005 research R4)."""
+    return sync_service.sync_canteen(session, device, body)
+
+
+@router.get("/offline-data", response_model=CanteenOfflineDataOut)
+def offline_data(device: CanteenDevice, session: DbSession):
+    """What the terminal needs to take taps without the server (005 research R1)."""
+    return snapshot_service.canteen_snapshot(session, device)

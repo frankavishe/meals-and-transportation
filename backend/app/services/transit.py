@@ -12,6 +12,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -39,9 +40,12 @@ from app.models.transit import PASS_DAYS
 from app.schemas.common import DAR, normalise_uid
 from app.services import fares
 from app.services.canteen import first_name
-from app.services.cards import resolve_active_card
+from app.services.cards import find_card, resolve_active_card
 from app.services.clock import clock, today_bounds
 from app.services.device_auth import derive_secret
+
+if TYPE_CHECKING:
+    from app.services.offline import OfflineTap
 
 RECENT_TAP_S = 120
 
@@ -449,6 +453,10 @@ def ride_admin_view(session: Session, ride: Ride) -> dict:
         "void_reason": ride.void_reason,
         "created_at": ride.created_at,
         "voided_at": ride.voided_at,
+        "offline": ride.offline,
+        "device_seq": ride.device_seq,
+        "synced_at": ride.synced_at,
+        "device_tapped_at": ride.device_tapped_at,
     }
 
 
@@ -650,25 +658,40 @@ def check_ride_rules(
     pass_ = valid_pass(session, student.id, route.id, now)
     if pass_ is not None:
         fare = 0
+    broken = cap_violations(session, student=student, fare=fare, now=now)
+    if broken:
+        raise broken[0]
+    return fare, pass_
 
+
+def cap_violations(
+    session: Session, *, student: Student, fare: int, now: datetime
+) -> list[DomainError]:
+    """The guardian's daily caps this ride breaks: rides, then spend (paid rides only).
+    Online rides raise the first; offline sync records them (005 research R6)."""
+    broken: list[DomainError] = []
     ride_cap = student.transit_daily_ride_cap
     if ride_cap is not None and rides_today(session, student.id, now) + 1 > ride_cap:
-        raise DomainError(
-            "DAILY_LIMIT_EXCEEDED",
-            "Daily ride limit reached",
-            extra={"cap": "RIDES", "remaining_today": 0},
+        broken.append(
+            DomainError(
+                "DAILY_LIMIT_EXCEEDED",
+                "Daily ride limit reached",
+                extra={"cap": "RIDES", "remaining_today": 0},
+            )
         )
 
     spend_cap = student.transit_daily_spend_cap
     if fare > 0 and spend_cap is not None:
         spent = spent_today(session, student.id, now)
         if spent + fare > spend_cap:
-            raise DomainError(
-                "DAILY_LIMIT_EXCEEDED",
-                "Daily transport spending limit reached",
-                extra={"cap": "SPEND", "remaining_today": max(spend_cap - spent, 0)},
+            broken.append(
+                DomainError(
+                    "DAILY_LIMIT_EXCEEDED",
+                    "Daily transport spending limit reached",
+                    extra={"cap": "SPEND", "remaining_today": max(spend_cap - spent, 0)},
+                )
             )
-    return fare, pass_
+    return broken
 
 
 def ride(
@@ -769,6 +792,154 @@ def ride(
             created_at=now,
         )
         session.add(new)
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if _constraint(exc) in _RIDE_RACE_CONSTRAINTS:
+            existing = _replay(session, device.id, client_ride_id, request_hash)
+            if existing is not None:
+                return existing, True
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+    session.refresh(new)
+    return new, False
+
+
+def _stage_names(route: Route, boarding_seq: int, alighting_seq: int | None) -> tuple[str, str | None, int]:
+    """Validate the stages against the route and return (boarding, alighting, stages)."""
+    names = {s.seq: s.name for s in route.stages}
+    if boarding_seq not in names or (alighting_seq is not None and alighting_seq not in names):
+        raise DomainError("STAGE_INVALID", "This stage is not on the route")
+    if alighting_seq == boarding_seq:
+        raise DomainError("STAGE_INVALID", "Boarding and destination stages must differ")
+    stages = 1 if alighting_seq is None else abs(alighting_seq - boarding_seq)
+    alighting = names[alighting_seq] if alighting_seq is not None else None
+    return names[boarding_seq], alighting, stages
+
+
+def ride_offline(
+    session: Session,
+    *,
+    device: Device,
+    card_uid: str,
+    route_id: uuid.UUID,
+    boarding_seq: int,
+    alighting_seq: int | None,
+    fare: int,
+    pass_id: uuid.UUID | None,
+    client_ride_id: uuid.UUID,
+    tap: "OfflineTap",
+) -> tuple[Ride, bool]:
+    """Post a ride the terminal accepted offline (005 research R6). Returns (ride, replayed).
+
+    The ride was taken, so only a ride that cannot be recorded is refused (unknown card,
+    route, stage or pass; reference conflict). It is charged the fare the conductor showed,
+    on the route the terminal had; every rule it breaks here is recorded as an exception, and
+    the Transit pocket may go below zero.
+    """
+    from app.services import offline
+
+    request_hash = _ride_hash(card_uid, boarding_seq, alighting_seq)
+    existing = _replay(session, device.id, client_ride_id, request_hash)
+    if existing is not None:
+        return existing, True
+
+    when, suspicious = offline.effective_time(tap)
+    when = when.astimezone(DAR)
+    try:
+        route = session.get(Route, route_id)
+        if route is None:
+            raise DomainError("STAGE_INVALID", "Route not found")
+        boarding, alighting, stages = _stage_names(route, boarding_seq, alighting_seq)
+        vehicle = session.get(Vehicle, device.vehicle_id)
+        card, student = find_card(session, card_uid)
+        student = session.scalar(
+            select(Student)
+            .where(Student.id == student.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        existing = _replay(session, device.id, client_ride_id, request_hash)
+        if existing is not None:
+            session.rollback()
+            return existing, True
+
+        codes: list[str] = []
+        pass_ = None
+        if pass_id is not None:
+            pass_ = session.get(TransitPass, pass_id)
+            if pass_ is None or pass_.student_id != student.id or pass_.route_id != route.id:
+                raise DomainError("PASS_UNKNOWN", "This pass is not the student's pass on this route")
+            day = when.date()
+            if not (pass_.valid_from <= day <= pass_.valid_to):
+                codes.append("PASS_INVALID")
+        if card.status != "ACTIVE":
+            codes.append("CARD_BLOCKED")
+        if recent_ride(session, card.id, vehicle.id, when) is not None:
+            codes.append("RECENT_TAP")
+        codes += [e.code for e in cap_violations(session, student=student, fare=fare, now=when)]
+
+        entry_id = None
+        if fare > 0:
+            transit = ledger.pocket_account(session, student.id, "TRANSIT")
+            payable = ledger.system_account(session, OPERATOR_PAYABLE)
+            arrow = f" → {alighting}" if alighting else ""
+            entry, _ = ledger.post_entry(
+                session,
+                key=f"fare:{device.id}:{client_ride_id}",
+                entry_type=FARE_PAYMENT,
+                description=f"Daladala {route.latra_code}: {boarding}{arrow} (offline)",
+                postings=[(transit.id, -fare), (payable.id, fare)],
+                payload={
+                    "device_id": device.id,
+                    "client_ride_id": client_ride_id,
+                    "student_id": student.id,
+                    "route_id": route.id,
+                    "boarding_seq": boarding_seq,
+                    "alighting_seq": alighting_seq,
+                    "fare": fare,
+                },
+                commit=False,
+                allow_negative=True,
+            )
+            entry_id = entry.id
+            if offline.offline_limit_breached(session, card, "TRANSIT", transit.id):
+                codes.append("OFFLINE_LIMIT_EXCEEDED")
+        if suspicious:
+            codes.append("CLOCK_SUSPICIOUS")
+
+        new = Ride(
+            device_id=device.id,
+            vehicle_id=vehicle.id,
+            route_id=route.id,
+            operator_id=route.operator_id,
+            conductor_id=vehicle.conductor_id,
+            student_id=student.id,
+            card_id=card.id,
+            client_ride_id=client_ride_id,
+            request_hash=request_hash,
+            route_code=route.latra_code,
+            boarding_stage=boarding,
+            alighting_stage=alighting,
+            stages=stages,
+            fare=fare,
+            pass_id=pass_.id if pass_ else None,
+            status=POSTED,
+            journal_entry_id=entry_id,
+            created_at=when,
+            offline=True,
+            device_seq=tap.seq,
+            synced_at=tap.synced_at,
+            device_tapped_at=tap.tapped_at if suspicious else None,
+        )
+        session.add(new)
+        session.flush()
+        offline.record_exception(
+            session, device_id=device.id, student_id=student.id, codes=codes, ride_id=new.id
+        )
         session.commit()
     except IntegrityError as exc:
         session.rollback()

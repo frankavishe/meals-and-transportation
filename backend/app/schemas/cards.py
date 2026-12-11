@@ -21,6 +21,8 @@ class CardOut(BaseModel):
     student_id: uuid.UUID
     status: str
     replaces_card_id: uuid.UUID | None
+    offline_limit_meals: int | None = None
+    offline_limit_transit: int | None = None
     issued_at: DarTime
     updated_at: DarTime
 

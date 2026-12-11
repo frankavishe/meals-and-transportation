@@ -28,6 +28,7 @@ from app.db import SessionLocal, engine
 from app.main import app
 
 TABLES = (
+    "offline_exceptions, sync_rejections, offline_limit_defaults, "
     "rides, transit_passes, fare_bands, route_stages, vehicles, routes, conductors, operators, "
     "sale_items, sales, device_nonces, devices, student_allergens, menu_items, meal_sessions, "
     "canteens, guardian_otps, topups, postings, journal_entries, cards, accounts, "
@@ -60,6 +61,12 @@ def _clean_tables(_test_database):
                 "(gen_random_uuid(), 'TOPUP_CLEARING'), "
                 "(gen_random_uuid(), 'MERCHANT_PAYABLE'), "
                 "(gen_random_uuid(), 'OPERATOR_PAYABLE')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO offline_limit_defaults (pocket, amount) "
+                "VALUES ('MEALS', 2000), ('TRANSIT', 1000)"
             )
         )
     yield

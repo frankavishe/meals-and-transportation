@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Field, L, Section, buttonClass, inputClass, subtleButtonClass } from "@/app/admin/ui";
 import { type TransitCaps, type TransitOverview, guardianApi } from "@/lib/api";
-import { formatDateTime, formatTzs } from "@/lib/format";
+import { formatBalance, formatDateTime, formatTzs } from "@/lib/format";
 import { both } from "@/lib/i18n";
 import { useIdempotencyKey } from "@/lib/idempotency";
 
@@ -40,7 +40,7 @@ export default function TransportSection({ token, studentId, version, onChange, 
     <Section title="transport">
       <dl className="grid max-w-sm grid-cols-2 gap-y-1 text-sm">
         <dt className="text-zinc-500">{both("transitBalance")}</dt>
-        <dd className="text-right font-semibold tabular-nums">{formatTzs(data.transit_balance)}</dd>
+        <dd className="text-right font-semibold tabular-nums">{formatBalance(data.transit_balance)}</dd>
         <dt className="text-zinc-500">{both("today")}</dt>
         <dd className="text-right tabular-nums">
           {data.today.rides} · {formatTzs(data.today.spent)}

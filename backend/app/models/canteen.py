@@ -121,6 +121,7 @@ class Device(Base):
         ),
         CheckConstraint("char_length(label) BETWEEN 1 AND 100", name="ck_devices_label"),
         CheckConstraint("status IN ('ACTIVE','REVOKED')", name="ck_devices_status"),
+        CheckConstraint("reported_queue_length >= 0", name="ck_devices_reported_queue"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -135,6 +136,12 @@ class Device(Base):
     created_at: Mapped[datetime] = created_at()
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Offline sync state (Phase 5).
+    last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reported_queue_length: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
 
 
 class DeviceNonce(Base):
@@ -163,6 +170,17 @@ class Sale(Base):
         ),
         Index("ix_sales_student_created", "student_id", "created_at"),
         Index("ix_sales_canteen_created", "canteen_id", "created_at"),
+        CheckConstraint(
+            "offline = (device_seq IS NOT NULL) AND offline = (synced_at IS NOT NULL)",
+            name="ck_sales_offline",
+        ),
+        CheckConstraint("device_seq IS NULL OR device_seq >= 1", name="ck_sales_device_seq"),
+        Index(
+            "ix_sales_device_seq",
+            "device_id",
+            "device_seq",
+            postgresql_where=text("device_seq IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -186,6 +204,14 @@ class Sale(Base):
     void_reason: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = created_at()
     voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Offline taps (Phase 5): created_at is the tap time; device_tapped_at keeps the device's
+    # own time when it was replaced because the clock looked wrong.
+    offline: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    device_seq: Mapped[int | None] = mapped_column(Integer)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    device_tapped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     items: Mapped[list["SaleItem"]] = relationship(order_by="SaleItem.id", lazy="selectin")
 

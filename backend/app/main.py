@@ -12,6 +12,7 @@ from app.api import (
     guardian,
     guardians,
     ledger,
+    offline_admin,
     schools,
     students,
     terminal_canteen,
@@ -60,6 +61,7 @@ for module in (
     terminal_canteen,
     transit_admin,
     terminal_daladala,
+    offline_admin,
     webhooks,
     dev,
 ):

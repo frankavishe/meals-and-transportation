@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { OfflineStatus } from "@/components/offline-status";
 import { ApiError } from "@/lib/api";
-import { formatTzs } from "@/lib/format";
+import { formatBalance, formatTzs } from "@/lib/format";
 import { type Key, both, en, hasLabel, sw } from "@/lib/i18n";
 import {
   type Lookup,
@@ -20,6 +21,10 @@ import {
   useDevice,
   useOnline,
 } from "@/lib/terminal";
+import { type Refusal as OfflineRefusal, canteenLookup, decideSale, normaliseUid } from "@/lib/offline/decide";
+import { enqueue, recordOnline } from "@/lib/offline/store";
+import type { CanteenSnapshot } from "@/lib/offline/types";
+import { useOfflineTerminal } from "@/lib/use-offline-terminal";
 
 const MENU_REFRESH_MS = 60_000;
 
@@ -45,6 +50,16 @@ function refusalOf(e: unknown): Refusal {
   }
   return { code: "ERROR", message: e instanceof Error ? e.message : String(e), itemId: null, remaining: null };
 }
+
+/** A refusal decided on the terminal from its offline data (spec 005). */
+function offlineRefusal(r: OfflineRefusal): Refusal {
+  return { code: r.code, message: r.code, itemId: r.menuItemId ?? null, remaining: r.remainingToday ?? null };
+}
+
+const isNetwork = (e: unknown) => e instanceof ApiError && e.code === "NETWORK";
+
+/** What the "paid" screen shows, for a sale charged online or saved offline. */
+type Receipt = { first_name: string; total: number; balance_after: number; offline: boolean };
 
 function Bi({ k }: { k: Key }) {
   return (
@@ -116,13 +131,14 @@ type Stage =
   | { kind: "cart" }
   | { kind: "scanning" }
   | { kind: "looking" }
-  | { kind: "preview"; uid: string; lookup: Lookup }
-  | { kind: "charging"; uid: string; lookup: Lookup }
-  | { kind: "paid"; sale: Sale }
+  | { kind: "preview"; uid: string; lookup: Lookup; offline: boolean }
+  | { kind: "charging"; uid: string; lookup: Lookup; offline: boolean }
+  | { kind: "paid"; receipt: Receipt }
   | { kind: "refused"; refusal: Refusal; uid: string | null; lookup: Lookup | null };
 
 function Till({ device }: { device: TerminalDevice }) {
   const online = useOnline();
+  const off = useOfflineTerminal<CanteenSnapshot>("canteen", device);
   const nfc = useSyncExternalStore(noSubscribe, nfcSupported, () => false);
   const [menu, setMenu] = useState<TerminalMenu | null>(null);
   const [menuError, setMenuError] = useState<Refusal | null>(null);
@@ -151,10 +167,14 @@ function Till({ device }: { device: TerminalDevice }) {
 
   useEffect(() => () => scan.current?.abort(), []);
 
+  // Offline, the menu comes from the last offline data (prices as at that refresh).
+  const shownMenu = online && menu ? menu : (off.snapshot?.data.menu ?? menu);
   const lines = useMemo(
-    () => (menu?.items ?? []).filter((i) => cart[i.id]).map((item) => ({ item, qty: cart[item.id] })),
-    [menu, cart],
+    () => (shownMenu?.items ?? []).filter((i) => cart[i.id]).map((item) => ({ item, qty: cart[item.id] })),
+    [shownMenu, cart],
   );
+  // Online the server decides; offline the terminal needs fresh offline data (FR-005).
+  const canTap = online || !off.stale;
   const total = lines.reduce((sum, l) => sum + l.item.price * l.qty, 0);
   const busy = stage.kind === "scanning" || stage.kind === "looking" || stage.kind === "charging";
   const highlight = stage.kind === "refused" ? stage.refusal.itemId : null;
@@ -181,12 +201,20 @@ function Till({ device }: { device: TerminalDevice }) {
     loadMenu();
   }
 
+  function lookupOffline(uid: string) {
+    const result = canteenLookup(off.snapshot, off.journal, uid, Date.now());
+    if (result.ok) setStage({ kind: "preview", uid: result.uid, lookup: result.lookup, offline: true });
+    else setStage({ kind: "refused", refusal: offlineRefusal(result), uid: null, lookup: null });
+  }
+
   async function onCard(uid: string) {
     setStage({ kind: "looking" });
+    if (!online) return lookupOffline(uid);
     try {
       const lookup = await terminalApi.lookup(device, uid);
-      setStage({ kind: "preview", uid, lookup });
+      setStage({ kind: "preview", uid, lookup, offline: false });
     } catch (e) {
+      if (isNetwork(e)) return lookupOffline(uid);
       setStage({ kind: "refused", refusal: refusalOf(e), uid: null, lookup: null });
     }
   }
@@ -209,24 +237,68 @@ function Till({ device }: { device: TerminalDevice }) {
     setStage({ kind: "cart" });
   }
 
-  async function charge(uid: string, lookup: Lookup) {
-    if (!online || lines.length === 0) return;
+  /** Decide the sale from the offline data and queue it under the same sale id (FR-006). */
+  async function chargeOffline(uid: string, lookup: Lookup, clientSaleId: string) {
+    const now = Date.now();
+    const cartLines = lines.map((l) => ({ id: l.item.id, qty: l.qty }));
+    const decision = decideSale(off.snapshot, off.journal, uid, cartLines, now);
+    if (!decision.ok) {
+      setStage({ kind: "refused", refusal: offlineRefusal(decision), uid, lookup });
+      return;
+    }
+    await enqueue({
+      client_id: clientSaleId,
+      kind: "canteen",
+      tapped_ms: now,
+      snapshot_issued_at: off.snapshot!.data.issued_at,
+      card_uid: decision.uid,
+      amount: decision.total,
+      meal_qty: decision.mealQty,
+      session_code: decision.sessionCode,
+      route_id: null,
+      body: { card_uid: decision.uid, items: decision.lines },
+    });
+    saleId.current = null;
+    setStage({
+      kind: "paid",
+      receipt: { first_name: lookup.first_name, total: decision.total, balance_after: decision.balanceAfter, offline: true },
+    });
+    if (navigator.onLine) void off.syncNow();
+  }
+
+  async function charge(uid: string, lookup: Lookup, offline: boolean) {
+    if (!canTap || lines.length === 0) return;
     saleId.current ??= newSaleId();
-    setStage({ kind: "charging", uid, lookup });
+    const clientSaleId = saleId.current;
+    setStage({ kind: "charging", uid, lookup, offline });
+    if (offline || !online) return chargeOffline(uid, lookup, clientSaleId);
     try {
       const sale = await terminalApi.sell(
         device,
-        saleId.current,
+        clientSaleId,
         uid,
         lines.map((l) => ({ menu_item_id: l.item.id, qty: l.qty })),
       );
       saleId.current = null;
-      setStage({ kind: "paid", sale });
+      await recordOnline({
+        client_id: sale.client_sale_id,
+        kind: "canteen",
+        tapped_ms: Date.now(),
+        snapshot_issued_at: null,
+        card_uid: normaliseUid(uid) ?? uid,
+        amount: sale.total,
+        meal_qty: sale.items.filter((i) => i.is_meal).reduce((n, i) => n + i.qty, 0),
+        session_code: sale.session_code,
+        route_id: null,
+        body: null,
+      }).catch(() => undefined);
+      setStage({ kind: "paid", receipt: receiptOf(sale) });
     } catch (e) {
-      const refusal = refusalOf(e);
-      // Keep the id only if the server may not have seen the request, so a retry can't charge twice.
-      if (refusal.code !== "NETWORK") saleId.current = null;
-      setStage({ kind: "refused", refusal, uid, lookup });
+      // No answer: the server may or may not have it. Decide offline with the SAME id, so the
+      // sync answers "already recorded" if it did arrive (spec 005 US1 scenario 5).
+      if (isNetwork(e)) return chargeOffline(uid, lookup, clientSaleId);
+      saleId.current = null;
+      setStage({ kind: "refused", refusal: refusalOf(e), uid, lookup });
     }
   }
 
@@ -235,8 +307,8 @@ function Till({ device }: { device: TerminalDevice }) {
       <header className="sticky top-0 z-10 border-b border-zinc-200 bg-white px-4 py-3">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <p className="font-semibold tracking-tight">{menu?.canteen.name ?? both("terminal")}</p>
-            <p className="text-xs text-zinc-500">{menu?.device.label}</p>
+            <p className="font-semibold tracking-tight">{shownMenu?.canteen.name ?? both("terminal")}</p>
+            <p className="text-xs text-zinc-500">{shownMenu?.device.label}</p>
           </div>
           <span
             className={`rounded-full px-3 py-1 text-xs font-semibold ${
@@ -250,12 +322,16 @@ function Till({ device }: { device: TerminalDevice }) {
         </div>
       </header>
 
-      {!online && (
-        <p role="alert" className="bg-amber-100 px-4 py-3 text-sm font-medium text-amber-900">
-          <Bi k="offline" />
-        </p>
-      )}
-      {menuError && (
+      <OfflineStatus
+        online={online}
+        queuedCount={off.queuedCount}
+        refreshedAt={off.snapshot?.fetched_at_local ?? null}
+        lastCycle={off.lastCycle}
+        syncing={off.syncing}
+        stale={off.stale}
+        onSync={() => void off.syncNow()}
+      />
+      {menuError && !(menuError.code === "NETWORK" && off.snapshot) && (
         <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-4 py-3 text-sm text-red-800">
           <RefusalText refusal={menuError} />
           {menuError.code === "DEVICE_UNAUTHORISED" ? (
@@ -272,11 +348,11 @@ function Till({ device }: { device: TerminalDevice }) {
 
       <main className="flex flex-1 flex-col gap-4 p-4">
         {stage.kind === "paid" ? (
-          <Paid sale={stage.sale} onNext={reset} />
+          <Paid receipt={stage.receipt} onNext={reset} />
         ) : (
           <>
             <section aria-label={en("menu")} className="grid grid-cols-2 gap-2">
-              {(menu?.items ?? []).map((item) => (
+              {(shownMenu?.items ?? []).map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -352,6 +428,7 @@ function Till({ device }: { device: TerminalDevice }) {
               <Preview
                 lookup={stage.kind === "refused" ? stage.lookup! : stage.lookup}
                 total={total}
+                offline={stage.kind === "refused" ? !online : stage.offline}
               />
             )}
 
@@ -378,9 +455,10 @@ function Till({ device }: { device: TerminalDevice }) {
                   <button
                     type="button"
                     className={primary}
-                    disabled={busy || !online || lines.length === 0}
+                    disabled={busy || !canTap || lines.length === 0}
                     onClick={() => {
-                      if (stage.kind === "preview" || stage.kind === "refused") charge(stage.uid!, stage.lookup!);
+                      if (stage.kind === "preview") charge(stage.uid, stage.lookup, stage.offline);
+                      else if (stage.kind === "refused") charge(stage.uid!, stage.lookup!, !online);
                     }}
                   >
                     {stage.kind === "charging"
@@ -402,7 +480,7 @@ function Till({ device }: { device: TerminalDevice }) {
                   <button
                     type="button"
                     className={primary}
-                    disabled={!nfc || busy || !online || lines.length === 0}
+                    disabled={!nfc || busy || !canTap || lines.length === 0}
                     onClick={tap}
                   >
                     {stage.kind === "looking" ? both("loading") : both("tapCard")}
@@ -423,7 +501,7 @@ function Till({ device }: { device: TerminalDevice }) {
                       onChange={(e) => setUidInput(e.target.value)}
                       autoComplete="off"
                     />
-                    <button type="submit" className={secondary} disabled={busy || !online || lines.length === 0 || !uidInput.trim()}>
+                    <button type="submit" className={secondary} disabled={busy || !canTap || lines.length === 0 || !uidInput.trim()}>
                       {both("simulateTap")}
                     </button>
                   </form>
@@ -453,16 +531,21 @@ function Till({ device }: { device: TerminalDevice }) {
   );
 }
 
-function Preview({ lookup, total }: { lookup: Lookup; total: number }) {
+function Preview({ lookup, total, offline }: { lookup: Lookup; total: number; offline: boolean }) {
   const short = total > lookup.meals_balance;
   return (
     <section className="rounded-lg border border-emerald-200 bg-white p-4">
-      <p className="text-xl font-semibold">{lookup.first_name}</p>
+      <p className="flex items-center justify-between text-xl font-semibold">
+        <span>{lookup.first_name}</span>
+        {offline && (
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">{both("offlineTap")}</span>
+        )}
+      </p>
       <p className="text-sm text-zinc-600">{lookup.class_name}</p>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
         <dt className="text-zinc-500">{both("meals")}</dt>
         <dd className={`text-right font-semibold tabular-nums ${short ? "text-red-700" : ""}`}>
-          {formatTzs(lookup.meals_balance)}
+          {formatBalance(lookup.meals_balance)}
         </dd>
         <dt className="text-zinc-500">{both("spentToday")}</dt>
         <dd className="text-right tabular-nums">{formatTzs(lookup.spent_today)}</dd>
@@ -480,17 +563,27 @@ function Preview({ lookup, total }: { lookup: Lookup; total: number }) {
   );
 }
 
-function Paid({ sale, onNext }: { sale: Sale; onNext: () => void }) {
+function receiptOf(sale: Sale): Receipt {
+  return { first_name: sale.first_name, total: sale.total, balance_after: sale.meals_balance_after, offline: false };
+}
+
+function Paid({ receipt, onNext }: { receipt: Receipt; onNext: () => void }) {
   return (
-    <section className="flex flex-1 flex-col items-center justify-center gap-4 rounded-lg bg-emerald-700 p-6 text-center text-white">
+    <section
+      className={`flex flex-1 flex-col items-center justify-center gap-4 rounded-lg p-6 text-center text-white ${
+        receipt.offline ? "bg-sky-800" : "bg-emerald-700"
+      }`}
+    >
       <p className="text-4xl font-bold">
-        <Bi k="paid" />
+        <Bi k={receipt.offline ? "paidOffline" : "paid"} />
       </p>
-      <p className="text-2xl font-semibold">{sale.first_name}</p>
-      <p className="text-3xl font-bold tabular-nums">{formatTzs(sale.total)}</p>
+      <p className="text-2xl font-semibold">{receipt.first_name}</p>
+      <p className="text-3xl font-bold tabular-nums">{formatTzs(receipt.total)}</p>
       <p className="text-sm opacity-90">
-        {both("newBalance")}: <strong className="tabular-nums">{formatTzs(sale.meals_balance_after)}</strong>
+        {both(receipt.offline ? "expectedBalance" : "newBalance")}:{" "}
+        <strong className="tabular-nums">{formatBalance(receipt.balance_after)}</strong>
       </p>
+      {receipt.offline && <p className="text-xs opacity-90">{both("offlineSaved")}</p>}
       <button type="button" className="mt-4 rounded-lg bg-white px-6 py-3 font-semibold text-emerald-800" onClick={onNext}>
         {both("nextCustomer")}
       </button>

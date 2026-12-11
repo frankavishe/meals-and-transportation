@@ -12,6 +12,7 @@ import hashlib
 import json
 import uuid
 from datetime import date, datetime, time
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -43,9 +44,12 @@ from app.models.canteen import (
 )
 from app.models.ledger import MEAL_PURCHASE, MERCHANT_PAYABLE
 from app.schemas.common import DAR, normalise_uid
-from app.services.cards import resolve_active_card
+from app.services.cards import find_card, resolve_active_card
 from app.services.clock import clock, today_bounds
 from app.services.device_auth import derive_secret
+
+if TYPE_CHECKING:
+    from app.services.offline import OfflineTap
 
 # Constraints whose violation means a concurrent twin of this sale already committed.
 _SALE_RACE_CONSTRAINTS = (
@@ -519,13 +523,17 @@ def _replay(
     return sale
 
 
-def _load_items(session: Session, canteen_id: uuid.UUID, items: Lines) -> list[tuple[MenuItem, int]]:
+def _load_items(
+    session: Session, canteen_id: uuid.UUID, items: Lines, allow_inactive: bool = False
+) -> list[tuple[MenuItem, int]]:
+    """The cart's menu items. Offline sync passes `allow_inactive`: an item deactivated after
+    the terminal's last refresh was still sold (005)."""
     ids = [item_id for item_id, _ in items]
     found = {i.id: i for i in session.scalars(select(MenuItem).where(MenuItem.id.in_(ids)))}
     lines = []
     for item_id, qty in items:
         item = found.get(item_id)
-        if item is None or not item.active or item.canteen_id != canteen_id:
+        if item is None or (not item.active and not allow_inactive) or item.canteen_id != canteen_id:
             raise DomainError(
                 "ITEM_UNAVAILABLE",
                 "An item is not available",
@@ -544,10 +552,29 @@ def check_rules(
     current: MealSession | None,
     now: datetime,
 ) -> None:
-    """The school's meal rules, in this order: allergens, session, one meal, daily limit.
+    """The school's meal rules; the first one broken is raised (online sales)."""
+    broken = sale_violations(
+        session, student=student, lines=lines, total=total, current=current, now=now
+    )
+    if broken:
+        raise broken[0]
+
+
+def sale_violations(
+    session: Session,
+    *,
+    student: Student,
+    lines: list[tuple[MenuItem, int]],
+    total: int,
+    current: MealSession | None,
+    now: datetime,
+) -> list[DomainError]:
+    """Every meal rule the sale breaks, in this order: allergens, session, one meal, daily
+    limit. Online sales raise the first; offline sync records them all (005 research R6).
 
     Runs under the student row lock, so concurrent sales for one student see each other.
     """
+    broken: list[DomainError] = []
     marked = set(
         session.scalars(
             select(StudentAllergen.allergen).where(StudentAllergen.student_id == student.id)
@@ -556,28 +583,36 @@ def check_rules(
     for item, _ in lines:
         if marked.intersection(item.allergens):
             # Never name the allergen: the cashier only learns which item to take back.
-            raise DomainError(
-                "ITEM_NOT_ALLOWED",
-                "An item is not allowed for this student",
-                extra={"menu_item_id": str(item.id)},
+            broken.append(
+                DomainError(
+                    "ITEM_NOT_ALLOWED",
+                    "An item is not allowed for this student",
+                    extra={"menu_item_id": str(item.id)},
+                )
             )
+            break
 
     meal_qty = sum(qty for item, qty in lines if item.is_meal)
     if meal_qty:
         if current is None:
-            raise DomainError("NO_MEAL_SESSION", "Meals are sold only during a meal session")
-        if meals_taken(session, student.id, current.code, now) + meal_qty > 1:
-            raise DomainError("MEAL_ALREADY_TAKEN", "Meal already taken this session")
+            broken.append(
+                DomainError("NO_MEAL_SESSION", "Meals are sold only during a meal session")
+            )
+        elif meals_taken(session, student.id, current.code, now) + meal_qty > 1:
+            broken.append(DomainError("MEAL_ALREADY_TAKEN", "Meal already taken this session"))
 
     limit = effective_limit(student)
     if limit is not None:
         spent = spent_today(session, student.id, now)
         if spent + total > limit:
-            raise DomainError(
-                "DAILY_LIMIT_EXCEEDED",
-                "This sale would exceed the daily limit",
-                extra={"remaining_today": max(limit - spent, 0)},
+            broken.append(
+                DomainError(
+                    "DAILY_LIMIT_EXCEEDED",
+                    "This sale would exceed the daily limit",
+                    extra={"remaining_today": max(limit - spent, 0)},
+                )
             )
+    return broken
 
 
 def charge(
@@ -663,6 +698,135 @@ def charge(
                 qty=qty,
             )
             for item, qty in lines
+        )
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if _constraint(exc) in _SALE_RACE_CONSTRAINTS:
+            existing = _replay(session, device.id, client_sale_id, request_hash)
+            if existing is not None:
+                return existing, True
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+    session.refresh(sale)
+    return sale, False
+
+
+def charge_offline(
+    session: Session,
+    *,
+    device: Device,
+    card_uid: str,
+    items: list[tuple[uuid.UUID, int, int]],
+    client_sale_id: uuid.UUID,
+    tap: "OfflineTap",
+) -> tuple[Sale, bool]:
+    """Post a sale the terminal accepted offline (005 research R6). Returns (sale, replayed).
+
+    The food was served, so only a sale that cannot be recorded is refused (unknown card or
+    item, reference conflict). Every rule it breaks here is recorded as an exception, and the
+    Meals pocket may go below zero. Same idempotency as `charge`: an online twin is a replay.
+    """
+    from app.services import offline
+
+    request_hash = _sale_hash(card_uid, [(item_id, qty) for item_id, qty, _ in items])
+    existing = _replay(session, device.id, client_sale_id, request_hash)
+    if existing is not None:
+        return existing, True
+
+    when, suspicious = offline.effective_time(tap)
+    when = when.astimezone(DAR)
+    prices = {item_id: price for item_id, _, price in items}
+    try:
+        canteen = get_canteen(session, device.canteen_id)
+        card, student = find_card(session, card_uid)
+        student = session.scalar(
+            select(Student)
+            .where(Student.id == student.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        existing = _replay(session, device.id, client_sale_id, request_hash)
+        if existing is not None:
+            session.rollback()
+            return existing, True
+
+        lines = _load_items(
+            session, canteen.id, [(item_id, qty) for item_id, qty, _ in items], allow_inactive=True
+        )
+        total = sum(prices[item.id] * qty for item, qty in lines)
+        current = current_session(session, canteen.id, when)
+
+        codes: list[str] = []
+        if card.status != "ACTIVE":
+            codes.append("CARD_BLOCKED")
+        if student.school_id != canteen.school_id:
+            codes.append("WRONG_SCHOOL")
+        codes += [
+            e.code
+            for e in sale_violations(
+                session, student=student, lines=lines, total=total, current=current, now=when
+            )
+        ]
+
+        meals = ledger.pocket_account(session, student.id, "MEALS")
+        merchant = ledger.system_account(session, MERCHANT_PAYABLE)
+        entry, _ = ledger.post_entry(
+            session,
+            key=f"meal:{device.id}:{client_sale_id}",
+            entry_type=MEAL_PURCHASE,
+            description=f"Canteen: {canteen.name} (offline)",
+            postings=[(meals.id, -total), (merchant.id, total)],
+            payload={
+                "device_id": device.id,
+                "client_sale_id": client_sale_id,
+                "student_id": student.id,
+                "items": sorted([str(item.id), qty] for item, qty in lines),
+                "total": total,
+            },
+            commit=False,
+            allow_negative=True,
+        )
+        if offline.offline_limit_breached(session, card, "MEALS", meals.id):
+            codes.append("OFFLINE_LIMIT_EXCEEDED")
+        if suspicious:
+            codes.append("CLOCK_SUSPICIOUS")
+
+        sale = Sale(
+            device_id=device.id,
+            canteen_id=canteen.id,
+            student_id=student.id,
+            card_id=card.id,
+            client_sale_id=client_sale_id,
+            request_hash=request_hash,
+            total=total,
+            session_code=current.code if current else None,
+            status=POSTED,
+            journal_entry_id=entry.id,
+            created_at=when,
+            offline=True,
+            device_seq=tap.seq,
+            synced_at=tap.synced_at,
+            device_tapped_at=tap.tapped_at if suspicious else None,
+        )
+        session.add(sale)
+        session.flush()
+        session.add_all(
+            SaleItem(
+                sale_id=sale.id,
+                menu_item_id=item.id,
+                name=item.name,
+                unit_price=prices[item.id],
+                is_meal=item.is_meal,
+                qty=qty,
+            )
+            for item, qty in lines
+        )
+        offline.record_exception(
+            session, device_id=device.id, student_id=student.id, codes=codes, sale_id=sale.id
         )
         session.commit()
     except IntegrityError as exc:
@@ -792,4 +956,8 @@ def sale_view(session: Session, sale: Sale, replayed: bool = False) -> dict:
         "created_at": sale.created_at,
         "voided_at": sale.voided_at,
         "replayed": replayed,
+        "offline": sale.offline,
+        "device_seq": sale.device_seq,
+        "synced_at": sale.synced_at,
+        "device_tapped_at": sale.device_tapped_at,
     }

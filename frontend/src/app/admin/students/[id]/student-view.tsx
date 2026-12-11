@@ -11,8 +11,9 @@ import {
   type StudentDetail,
   api,
   idempotencyKey,
+  offlineApi,
 } from "@/lib/api";
-import { entryLabel, formatDateTime, formatTzs } from "@/lib/format";
+import { entryLabel, formatBalance, formatDateTime, formatTzs } from "@/lib/format";
 import { both } from "@/lib/i18n";
 import { ErrorText, Field, L, Section, buttonClass, inputClass, subtleButtonClass } from "../../ui";
 
@@ -103,6 +104,52 @@ const STATUS_STYLE: Record<Card["status"], string> = {
   REPLACED: "bg-zinc-100 text-zinc-500",
 };
 
+/** Per-card offline limit override (spec 005 FR-008); empty means the system default. */
+function OfflineLimitForm({ card, onSaved }: { card: Card; onSaved: () => void }) {
+  const [meals, setMeals] = useState(card.offline_limit_meals?.toString() ?? "");
+  const [transit, setTransit] = useState(card.offline_limit_transit?.toString() ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ok = (v: string) => v === "" || /^\d+$/.test(v);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await offlineApi.setCardLimits(card.id, {
+        meals: meals === "" ? null : Number(meals),
+        transit: transit === "" ? null : Number(transit),
+      });
+      onSaved();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="mt-2 flex flex-wrap items-end gap-2 text-xs">
+      <span className="w-full font-medium text-zinc-600">
+        {both("offlineLimitOverride")} <span className="font-normal text-zinc-400">({both("useDefault")})</span>
+      </span>
+      <label className="flex flex-col gap-0.5">
+        {both("meals")}
+        <input className={`${inputClass} w-28`} inputMode="numeric" value={meals} onChange={(e) => setMeals(e.target.value)} />
+      </label>
+      <label className="flex flex-col gap-0.5">
+        {both("transit")}
+        <input className={`${inputClass} w-28`} inputMode="numeric" value={transit} onChange={(e) => setTransit(e.target.value)} />
+      </label>
+      <button className={subtleButtonClass} disabled={busy || !ok(meals) || !ok(transit)}>
+        {both("save")}
+      </button>
+      <ErrorText error={error} />
+    </form>
+  );
+}
+
 function CardsSection({ student, onChange }: { student: StudentDetail; onChange: () => void }) {
   const [uid, setUid] = useState("");
   const [replacing, setReplacing] = useState<string | null>(null);
@@ -165,6 +212,7 @@ function CardsSection({ student, onChange }: { student: StudentDetail; onChange:
                 </button>
               </div>
             )}
+            {c.status === "ACTIVE" && <OfflineLimitForm card={c} onSaved={onChange} />}
             {replacing === c.id && (
               <form onSubmit={(e) => replace(e, c.id)} className="mt-2 flex gap-2">
                 <input
@@ -452,7 +500,7 @@ function StatementSection({ studentId, version, onChange }: { studentId: string;
                   <td className={`py-2 pr-4 text-right tabular-nums ${line.amount < 0 ? "text-red-700" : "text-emerald-700"}`}>
                     {formatTzs(line.amount, true)}
                   </td>
-                  <td className="py-2 pr-4 text-right tabular-nums">{formatTzs(line.balance_after)}</td>
+                  <td className="py-2 pr-4 text-right tabular-nums">{formatBalance(line.balance_after)}</td>
                   <td className="py-2 text-right">
                     {line.entry_type !== "REVERSAL" && reversing !== line.entry_id && (
                       <button className={subtleButtonClass} onClick={() => (setReversing(line.entry_id), setReason(""))}>

@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { OfflineStatus } from "@/components/offline-status";
 import { ApiError } from "@/lib/api";
-import { formatTzs } from "@/lib/format";
+import { formatBalance, formatTzs } from "@/lib/format";
 import { type Key, both, en, hasLabel, sw } from "@/lib/i18n";
 import {
   type DaladalaRoute,
@@ -20,6 +21,10 @@ import {
   useDevice,
   useOnline,
 } from "@/lib/terminal";
+import { type Refusal as OfflineRefusal, decideRide, normaliseUid, quote, rideLookup } from "@/lib/offline/decide";
+import { enqueue, recordOnline } from "@/lib/offline/store";
+import type { DaladalaSnapshot } from "@/lib/offline/types";
+import { useOfflineTerminal } from "@/lib/use-offline-terminal";
 
 const ROUTE_REFRESH_MS = 60_000;
 
@@ -47,6 +52,25 @@ function refusalOf(e: unknown): Refusal {
   const message = e instanceof Error ? e.message : String(e);
   return { code: "ERROR", message, cap: null, remaining: null, rideId: null };
 }
+
+/** A refusal decided on the terminal from its offline data (spec 005). */
+function offlineRefusal(r: OfflineRefusal): Refusal {
+  return { code: r.code, message: r.code, cap: r.cap ?? null, remaining: r.remainingToday ?? null, rideId: null };
+}
+
+const isNetwork = (e: unknown) => e instanceof ApiError && e.code === "NETWORK";
+
+/** What the "paid" screen shows, for a ride charged online or saved offline. */
+type Receipt = {
+  first_name: string;
+  boarding_stage: string;
+  alighting_stage: string | null;
+  fare: number;
+  pass: boolean;
+  pass_valid_to: string | null;
+  balance_after: number;
+  offline: boolean;
+};
 
 /** The label for a refusal: transit-specific wording where the shared code is about Meals. */
 function refusalKey(refusal: Refusal): Key | null {
@@ -134,13 +158,14 @@ type Step =
   | { kind: "stages" }
   | { kind: "scanning" }
   | { kind: "looking" }
-  | { kind: "preview"; uid: string; lookup: RideLookup }
-  | { kind: "charging"; uid: string; lookup: RideLookup }
-  | { kind: "paid"; ride: Ride }
+  | { kind: "preview"; uid: string; lookup: RideLookup; offline: boolean }
+  | { kind: "charging"; uid: string; lookup: RideLookup; offline: boolean }
+  | { kind: "paid"; receipt: Receipt }
   | { kind: "refused"; refusal: Refusal; uid: string | null; lookup: RideLookup | null };
 
 function Fares({ device }: { device: TerminalDevice }) {
   const online = useOnline();
+  const off = useOfflineTerminal<DaladalaSnapshot>("daladala", device);
   const nfc = useSyncExternalStore(noSubscribe, nfcSupported, () => false);
   const [view, setView] = useState<DaladalaRoute | null>(null);
   const [viewError, setViewError] = useState<Refusal | null>(null);
@@ -170,10 +195,14 @@ function Fares({ device }: { device: TerminalDevice }) {
 
   useEffect(() => () => scan.current?.abort(), []);
 
-  const route = view?.route ?? null;
+  // Offline, the route and fares come from the last offline data.
+  const shownView = online && view ? view : (off.snapshot?.data.route ?? view);
+  const route = shownView?.route ?? null;
+  const canTap = online || !off.stale;
   const flat = route?.fare_kind === "FLAT";
   const ready = boarding !== null && (flat || (alighting !== null && alighting !== boarding));
-  const quoted = route && ready ? quote(route, boarding!, alighting) : null;
+  const quotedResult = route && ready ? quote(route, boarding!, alighting) : null;
+  const quoted = quotedResult?.ok ? quotedResult : null;
   const busy = step.kind === "scanning" || step.kind === "looking" || step.kind === "charging";
 
   function pick(which: "boarding" | "alighting", seq: number) {
@@ -197,16 +226,26 @@ function Fares({ device }: { device: TerminalDevice }) {
     loadRoute();
   }
 
+  function lookupOffline(uid: string) {
+    const result = rideLookup(off.snapshot, off.journal, uid, boarding!, alighting, Date.now());
+    if (result.ok) setStep({ kind: "preview", uid: result.uid, lookup: result.lookup, offline: true });
+    else setStep({ kind: "refused", refusal: offlineRefusal(result), uid: null, lookup: null });
+  }
+
   async function onCard(uid: string) {
     if (!ready) return;
     setStep({ kind: "looking" });
+    if (!online) return lookupOffline(uid);
     try {
       const lookup = await daladalaApi.lookup(device, { card_uid: uid, boarding_seq: boarding!, alighting_seq: alighting });
-      setStep({ kind: "preview", uid, lookup });
+      setStep({ kind: "preview", uid, lookup, offline: false });
     } catch (e) {
+      if (isNetwork(e)) return lookupOffline(uid);
       setStep({ kind: "refused", refusal: refusalOf(e), uid: null, lookup: null });
     }
   }
+
+  const stageName = (seq: number | null) => (seq === null ? null : (route?.stages.find((s) => s.seq === seq)?.name ?? String(seq)));
 
   async function tap() {
     scan.current?.abort();
@@ -221,23 +260,82 @@ function Fares({ device }: { device: TerminalDevice }) {
     }
   }
 
-  async function charge(uid: string, lookup: RideLookup) {
-    if (!online || !ready) return;
+  /** Decide the ride from the offline data and queue it under the same ride id (FR-006). */
+  async function chargeOffline(uid: string, lookup: RideLookup, clientRideId: string) {
+    const now = Date.now();
+    const decision = decideRide(off.snapshot, off.journal, uid, boarding!, alighting, now);
+    if (!decision.ok) {
+      setStep({ kind: "refused", refusal: offlineRefusal(decision), uid, lookup });
+      return;
+    }
+    await enqueue({
+      client_id: clientRideId,
+      kind: "daladala",
+      tapped_ms: now,
+      snapshot_issued_at: off.snapshot!.data.issued_at,
+      card_uid: decision.uid,
+      amount: decision.fare,
+      meal_qty: 0,
+      session_code: null,
+      route_id: decision.routeId,
+      body: {
+        card_uid: decision.uid,
+        route_id: decision.routeId,
+        boarding_seq: boarding!,
+        alighting_seq: alighting,
+        fare: decision.fare,
+        pass_id: decision.passId,
+      },
+    });
+    rideId.current = null;
+    setStep({
+      kind: "paid",
+      receipt: {
+        first_name: lookup.first_name,
+        boarding_stage: stageName(boarding)!,
+        alighting_stage: stageName(alighting),
+        fare: decision.fare,
+        pass: decision.passId !== null,
+        pass_valid_to: decision.passValidTo,
+        balance_after: decision.balanceAfter,
+        offline: true,
+      },
+    });
+    if (navigator.onLine) void off.syncNow();
+  }
+
+  async function charge(uid: string, lookup: RideLookup, offline: boolean) {
+    if (!canTap || !ready) return;
     rideId.current ??= newSaleId();
-    setStep({ kind: "charging", uid, lookup });
+    const clientRideId = rideId.current;
+    setStep({ kind: "charging", uid, lookup, offline });
+    if (offline || !online) return chargeOffline(uid, lookup, clientRideId);
     try {
-      const ride = await daladalaApi.ride(device, rideId.current, {
+      const ride = await daladalaApi.ride(device, clientRideId, {
         card_uid: uid,
         boarding_seq: boarding!,
         alighting_seq: alighting,
       });
       rideId.current = null;
-      setStep({ kind: "paid", ride });
+      await recordOnline({
+        client_id: ride.client_ride_id,
+        kind: "daladala",
+        tapped_ms: Date.now(),
+        snapshot_issued_at: null,
+        card_uid: normaliseUid(uid) ?? uid,
+        amount: ride.fare,
+        meal_qty: 0,
+        session_code: null,
+        route_id: route?.id ?? null,
+        body: null,
+      }).catch(() => undefined);
+      setStep({ kind: "paid", receipt: receiptOf(ride) });
     } catch (e) {
-      const refusal = refusalOf(e);
-      // Keep the id only if the server may not have seen the request, so a retry can't charge twice.
-      if (refusal.code !== "NETWORK") rideId.current = null;
-      setStep({ kind: "refused", refusal, uid, lookup });
+      // No answer: decide offline with the SAME id, so a sync reports "already recorded" if
+      // the ride did arrive (spec 005 US1 scenario 5).
+      if (isNetwork(e)) return chargeOffline(uid, lookup, clientRideId);
+      rideId.current = null;
+      setStep({ kind: "refused", refusal: refusalOf(e), uid, lookup });
     }
   }
 
@@ -247,23 +345,27 @@ function Fares({ device }: { device: TerminalDevice }) {
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="font-semibold tracking-tight">
-              {view ? `${view.vehicle.plate}${route ? ` · ${route.latra_code}` : ""}` : both("daladalaTerminal")}
+              {shownView ? `${shownView.vehicle.plate}${route ? ` · ${route.latra_code}` : ""}` : both("daladalaTerminal")}
             </p>
             <p className="text-xs text-zinc-500">
-              {route ? `${route.origin} → ${route.destination}` : view?.operator.name}
-              {view?.conductor ? ` · ${en("conductor")}: ${view.conductor.name}` : ""}
+              {route ? `${route.origin} → ${route.destination}` : shownView?.operator.name}
+              {shownView?.conductor ? ` · ${en("conductor")}: ${shownView.conductor.name}` : ""}
             </p>
           </div>
-          <span className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-semibold text-zinc-600">{view?.device.label}</span>
+          <span className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-semibold text-zinc-600">{shownView?.device.label}</span>
         </div>
       </header>
 
-      {!online && (
-        <p role="alert" className="bg-amber-100 px-4 py-3 text-sm font-medium text-amber-900">
-          <Bi k="offline" />
-        </p>
-      )}
-      {viewError && (
+      <OfflineStatus
+        online={online}
+        queuedCount={off.queuedCount}
+        refreshedAt={off.snapshot?.fetched_at_local ?? null}
+        lastCycle={off.lastCycle}
+        syncing={off.syncing}
+        stale={off.stale}
+        onSync={() => void off.syncNow()}
+      />
+      {viewError && !(viewError.code === "NETWORK" && off.snapshot) && (
         <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-4 py-3 text-sm text-red-800">
           <RefusalText refusal={viewError} />
           {viewError.code === "DEVICE_UNAUTHORISED" ? (
@@ -279,12 +381,12 @@ function Fares({ device }: { device: TerminalDevice }) {
       )}
 
       <main className="flex flex-1 flex-col gap-4 p-4">
-        {view && !route ? (
+        {shownView && !route ? (
           <p className="rounded-lg bg-amber-50 p-4 font-medium text-amber-900">
             <Bi k="noRoute" />
           </p>
         ) : step.kind === "paid" ? (
-          <Paid ride={step.ride} onNext={reset} />
+          <Paid receipt={step.receipt} onNext={reset} />
         ) : route ? (
           <>
             <StagePicker
@@ -318,7 +420,10 @@ function Fares({ device }: { device: TerminalDevice }) {
             </section>
 
             {(step.kind === "preview" || step.kind === "charging" || (step.kind === "refused" && step.lookup)) && (
-              <Preview lookup={step.kind === "refused" ? step.lookup! : step.lookup} />
+              <Preview
+                lookup={step.kind === "refused" ? step.lookup! : step.lookup}
+                offline={step.kind === "refused" ? !online : step.offline}
+              />
             )}
 
             {step.kind === "refused" && (
@@ -344,9 +449,10 @@ function Fares({ device }: { device: TerminalDevice }) {
                   <button
                     type="button"
                     className={primary}
-                    disabled={busy || !online || !ready || (step.kind === "refused" && step.refusal.code === "RECENT_TAP")}
+                    disabled={busy || !canTap || !ready || (step.kind === "refused" && step.refusal.code === "RECENT_TAP")}
                     onClick={() => {
-                      if (step.kind === "preview" || step.kind === "refused") charge(step.uid!, step.lookup!);
+                      if (step.kind === "preview") charge(step.uid, step.lookup, step.offline);
+                      else if (step.kind === "refused") charge(step.uid!, step.lookup!, !online);
                     }}
                   >
                     {step.kind === "charging"
@@ -372,7 +478,7 @@ function Fares({ device }: { device: TerminalDevice }) {
                 </div>
               ) : (
                 <>
-                  <button type="button" className={primary} disabled={!nfc || busy || !online || !ready} onClick={tap}>
+                  <button type="button" className={primary} disabled={!nfc || busy || !canTap || !ready} onClick={tap}>
                     {step.kind === "looking" ? both("loading") : both("tapCard")}
                   </button>
                   {!nfc && <p className="text-xs text-zinc-500">{both("nfcUnavailable")}</p>}
@@ -391,7 +497,7 @@ function Fares({ device }: { device: TerminalDevice }) {
                       onChange={(e) => setUidInput(e.target.value)}
                       autoComplete="off"
                     />
-                    <button type="submit" className={secondary} disabled={busy || !online || !ready || !uidInput.trim()}>
+                    <button type="submit" className={secondary} disabled={busy || !canTap || !ready || !uidInput.trim()}>
                       {both("simulateTap")}
                     </button>
                   </form>
@@ -417,15 +523,6 @@ function Fares({ device }: { device: TerminalDevice }) {
       </footer>
     </div>
   );
-}
-
-/** The fare the terminal expects; the server computes the one that is charged. */
-function quote(route: NonNullable<DaladalaRoute["route"]>, boarding: number, alighting: number | null) {
-  const stages = alighting === null ? 1 : Math.abs(alighting - boarding);
-  const top = Math.max(...route.bands.map((b) => b.stages));
-  const want = route.fare_kind === "FLAT" ? 1 : Math.min(stages, top);
-  const band = route.bands.find((b) => b.stages === want);
-  return band ? { stages, fare: band.student_fare } : null;
 }
 
 function StagePicker({
@@ -467,15 +564,20 @@ function StagePicker({
   );
 }
 
-function Preview({ lookup }: { lookup: RideLookup }) {
+function Preview({ lookup, offline }: { lookup: RideLookup; offline: boolean }) {
   const short = lookup.fare > lookup.transit_balance;
   return (
     <section className="rounded-lg border border-emerald-200 bg-white p-4">
-      <p className="text-xl font-semibold">{lookup.first_name}</p>
+      <p className="flex items-center justify-between text-xl font-semibold">
+        <span>{lookup.first_name}</span>
+        {offline && (
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">{both("offlineTap")}</span>
+        )}
+      </p>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
         <dt className="text-zinc-500">{both("transitBalance")}</dt>
         <dd className={`text-right font-semibold tabular-nums ${short ? "text-red-700" : ""}`}>
-          {formatTzs(lookup.transit_balance)}
+          {formatBalance(lookup.transit_balance)}
         </dd>
         <dt className="text-zinc-500">{both("fare")}</dt>
         <dd className="text-right font-semibold tabular-nums">
@@ -511,27 +613,45 @@ function Preview({ lookup }: { lookup: RideLookup }) {
   );
 }
 
-function Paid({ ride, onNext }: { ride: Ride; onNext: () => void }) {
-  const pass = ride.paid_with === "PASS";
+function receiptOf(ride: Ride): Receipt {
+  return {
+    first_name: ride.first_name,
+    boarding_stage: ride.boarding_stage,
+    alighting_stage: ride.alighting_stage,
+    fare: ride.fare,
+    pass: ride.paid_with === "PASS",
+    pass_valid_to: ride.pass_valid_to,
+    balance_after: ride.transit_balance_after,
+    offline: false,
+  };
+}
+
+function Paid({ receipt, onNext }: { receipt: Receipt; onNext: () => void }) {
   return (
-    <section className="flex flex-1 flex-col items-center justify-center gap-4 rounded-lg bg-emerald-700 p-6 text-center text-white">
+    <section
+      className={`flex flex-1 flex-col items-center justify-center gap-4 rounded-lg p-6 text-center text-white ${
+        receipt.offline ? "bg-sky-800" : "bg-emerald-700"
+      }`}
+    >
       <p className="text-4xl font-bold">
-        <Bi k={pass ? "passRide" : "paid"} />
+        <Bi k={receipt.pass ? "passRide" : receipt.offline ? "paidOffline" : "paid"} />
       </p>
-      <p className="text-2xl font-semibold">{ride.first_name}</p>
+      <p className="text-2xl font-semibold">{receipt.first_name}</p>
       <p className="text-sm opacity-90">
-        {ride.boarding_stage}
-        {ride.alighting_stage ? ` → ${ride.alighting_stage}` : ""}
+        {receipt.boarding_stage}
+        {receipt.alighting_stage ? ` → ${receipt.alighting_stage}` : ""}
       </p>
-      <p className="text-3xl font-bold tabular-nums">{formatTzs(ride.fare)}</p>
-      {pass && ride.pass_valid_to && (
+      <p className="text-3xl font-bold tabular-nums">{formatTzs(receipt.fare)}</p>
+      {receipt.pass && receipt.pass_valid_to && (
         <p className="text-sm opacity-90">
-          {both("passValidTo")}: <strong>{ride.pass_valid_to}</strong>
+          {both("passValidTo")}: <strong>{receipt.pass_valid_to}</strong>
         </p>
       )}
       <p className="text-sm opacity-90">
-        {both("newTransitBalance")}: <strong className="tabular-nums">{formatTzs(ride.transit_balance_after)}</strong>
+        {both(receipt.offline ? "expectedBalance" : "newTransitBalance")}:{" "}
+        <strong className="tabular-nums">{formatBalance(receipt.balance_after)}</strong>
       </p>
+      {receipt.offline && <p className="text-xs opacity-90">{both("offlineSaved")}</p>}
       <button type="button" className="mt-4 rounded-lg bg-white px-6 py-3 font-semibold text-emerald-800" onClick={onNext}>
         {both("nextPassenger")}
       </button>
