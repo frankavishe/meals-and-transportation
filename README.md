@@ -72,6 +72,7 @@ database triggers and constraints.
    (demo: `specs/003-canteen-pos/quickstart.md`)
 4. `004-daladala-fares` ✅: operators, routes, stages, student fares, conductor terminal, daily caps, weekly passes, voids
    (demo: `specs/004-daladala-fares/quickstart.md`)
-5. `005-offline-sync`: offline queue and idempotent sync
+5. `005-offline-sync` ✅: offline terminals, durable queue, exactly-once sync, offline limits, exceptions, debt
+   (demo: `specs/005-offline-sync/quickstart.md`)
 6. `006-ussd-notifications`: USSD menu and SMS receipts
 7. `007-reporting-settlement`: dashboards, reconciliation, payouts
